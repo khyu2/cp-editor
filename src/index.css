@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: var(--surface-bg);
+  --color-subtle: var(--surface-subtle);
+  --color-muted: var(--surface-muted);
+  --color-elevated: var(--surface-elevated);
+  --color-border: var(--line-border);
+  --color-border-strong: var(--line-border-strong);
+  --color-fg: var(--text-primary);
+  --color-fg-muted: var(--text-secondary);
+  --color-fg-faint: var(--text-tertiary);
+  --color-accent: var(--brand-accent);
+  --color-accent-fg: var(--brand-accent-fg);
+  --color-ac: var(--status-ac);
+  --color-wa: var(--status-wa);
+  --color-tle: var(--status-tle);
+  --color-re: var(--status-re);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Pretendard", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --surface-bg: #0c0d10;
+  --surface-subtle: #111318;
+  --surface-muted: #171920;
+  --surface-elevated: #1c1f27;
+  --line-border: #252833;
+  --line-border-strong: #343948;
+  --text-primary: #eceef2;
+  --text-secondary: #98a0b3;
+  --text-tertiary: #666e80;
+  --brand-accent: #e5e7eb;
+  --brand-accent-fg: #0c0d10;
+  --status-ac: #34d399;
+  --status-wa: #f87171;
+  --status-tle: #fbbf24;
+  --status-re: #fb923c;
+  --scrollbar-thumb: #353a47;
+  --scrollbar-track: transparent;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --surface-bg: #ffffff;
+  --surface-subtle: #f7f8fa;
+  --surface-muted: #eff1f5;
+  --surface-elevated: #ffffff;
+  --line-border: #e2e5ec;
+  --line-border-strong: #cbd1dd;
+  --text-primary: #111318;
+  --text-secondary: #525969;
+  --text-tertiary: #7d8597;
+  --brand-accent: #111318;
+  --brand-accent-fg: #ffffff;
+  --status-ac: #059669;
+  --status-wa: #dc2626;
+  --status-tle: #b45309;
+  --status-re: #c2410c;
+  --scrollbar-thumb: #b4bccb;
+  --scrollbar-track: transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  background-color: var(--surface-bg);
+  color: var(--text-primary);
+}
+
+.cp-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .cp-scroll {
+    scrollbar-width: auto;
+  }
+  .cp-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .cp-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 4px;
+  }
+  .cp-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Native <dialog> top-layer containment per Modern Web Guidance */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(0 0 0 / 0.55);
+}
+
+dialog.cp-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* CodeMirror 6 container normalization */
+.cm-editor {
+  height: 100%;
+  outline: none !important;
+}
+
+.cm-scroller {
+  font-family: var(--font-mono) !important;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}

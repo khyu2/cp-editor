@@ -1,0 +1,16 @@
+# Dependencies & Build outputs
+node_modules/
+dist/
+dist-ssr/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Editor & OS
+.DS_Store
+*.log
+*.local

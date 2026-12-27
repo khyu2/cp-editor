@@ -1,0 +1,162 @@
+use crate::companion::validate_port;
+use crate::error::{AppError, AppResult};
+use crate::models::{
+    AppSettings, CompanionStatus, DetectedToolchains, HotExitSession, LoadedSourceFile,
+    RunRequest, SidecarData,
+};
+use crate::state::AppState;
+use crate::toolchain::detect::detect_toolchains;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, State};
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> AppResult<AppSettings> {
+    state
+        .settings
+        .read()
+        .map(|g| g.clone())
+        .map_err(|_| AppError::Storage("Settings lock poisoned".into()))
+}
+
+#[tauri::command]
+pub async fn save_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> AppResult<CompanionStatus> {
+    validate_port(settings.companion_port)?;
+
+    let prev_port = state
+        .settings
+        .read()
+        .map(|g| g.companion_port)
+        .unwrap_or(10043);
+
+    state.storage.save_settings(&settings)?;
+    {
+        let mut guard = state
+            .settings
+            .write()
+            .map_err(|_| AppError::Storage("Settings lock poisoned".into()))?;
+        *guard = settings.clone();
+    }
+
+    let mut companion = state.companion.lock().await;
+    if prev_port != settings.companion_port || !companion.status().running {
+        let app_clone = app.clone();
+        let status = companion
+            .start(
+                settings.companion_port,
+                Arc::new(move |payload| {
+                    let _ = app_clone.emit("companion:problem", payload);
+                }),
+            )
+            .await;
+        let _ = app.emit("companion:status", status.clone());
+        Ok(status)
+    } else {
+        Ok(companion.status())
+    }
+}
+
+#[tauri::command]
+pub fn detect_toolchains_cmd() -> DetectedToolchains {
+    detect_toolchains()
+}
+
+#[tauri::command]
+pub fn load_session(state: State<'_, AppState>) -> AppResult<HotExitSession> {
+    state.storage.load_session()
+}
+
+#[tauri::command]
+pub fn save_session(state: State<'_, AppState>, session: HotExitSession) -> AppResult<()> {
+    state.storage.save_session(&session)
+}
+
+#[tauri::command]
+pub async fn start_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: RunRequest,
+) -> AppResult<()> {
+    let settings = state
+        .settings
+        .read()
+        .map_err(|_| AppError::Storage("Settings lock poisoned".into()))?
+        .clone();
+
+    let profile = settings
+        .profiles
+        .get(&request.language)
+        .cloned()
+        .ok_or_else(|| {
+            AppError::Toolchain(format!("No profile configured for {:?}", request.language))
+        })?;
+
+    let default_ole_bytes = settings.ole_limit_kb.saturating_mul(1024).max(64 * 1024);
+    let default_concurrency = settings.max_concurrency.max(1);
+
+    state.runner.start_run(
+        request,
+        profile,
+        default_ole_bytes,
+        default_concurrency,
+        Arc::new(move |event| event.emit_to(&app)),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cancel_run(state: State<'_, AppState>, tab_id: String) -> AppResult<()> {
+    state.runner.cancel_tab(&tab_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn save_source_file(
+    state: State<'_, AppState>,
+    file_path: String,
+    code: String,
+    sidecar: Option<SidecarData>,
+) -> AppResult<()> {
+    let path = PathBuf::from(file_path);
+    state.storage.save_source_file(&path, &code, sidecar.as_ref())
+}
+
+#[tauri::command]
+pub fn load_source_file(
+    state: State<'_, AppState>,
+    file_path: String,
+) -> AppResult<LoadedSourceFile> {
+    let path = PathBuf::from(file_path);
+    state.storage.load_source_file(&path)
+}
+
+#[tauri::command]
+pub async fn get_companion_status(state: State<'_, AppState>) -> AppResult<CompanionStatus> {
+    let guard = state.companion.lock().await;
+    Ok(guard.status())
+}
+
+#[tauri::command]
+pub async fn restart_companion(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    port: u16,
+) -> AppResult<CompanionStatus> {
+    validate_port(port)?;
+    let mut companion = state.companion.lock().await;
+    let app_clone = app.clone();
+    let status = companion
+        .start(
+            port,
+            Arc::new(move |payload| {
+                let _ = app_clone.emit("companion:problem", payload);
+            }),
+        )
+        .await;
+    let _ = app.emit("companion:status", status.clone());
+    Ok(status)
+}
