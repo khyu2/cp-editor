@@ -3,18 +3,24 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AppSettings,
+  BuildCacheStats,
   CompanionProblemPayload,
   CompanionStatus,
   DetectedToolchains,
   HotExitSession,
   Language,
   LoadedSourceFile,
+  OutputChunk,
+  OutputStreamKind,
+  PchStatusInfo,
   RunCaseFinishEvent,
   RunCaseStartEvent,
   RunCompileEvent,
   RunCompletedEvent,
   RunRequest,
   SidecarData,
+  SnippetBundle,
+  SubmissionCopyResult,
 } from "@/types/ipc";
 
 export function isTauriRuntime(): boolean {
@@ -67,6 +73,11 @@ export const FALLBACK_SETTINGS: AppSettings = {
   oleLimitKb: 16384,
   maxConcurrency: 2,
   fontSize: 13,
+  vimMode: false,
+  binaryCacheEnabled: true,
+  cppPchEnabled: true,
+  stripLocalOnCopy: true,
+  javaForceMainOnCopy: true,
   profiles: {
     cpp: {
       label: "C++20 (O2)",
@@ -168,6 +179,75 @@ export const ipc = {
     return invoke<CompanionStatus>("restart_companion", { port });
   },
 
+  async copySubmissionCode(language: Language, code: string): Promise<SubmissionCopyResult> {
+    if (!isTauriRuntime()) {
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
+        await navigator.clipboard.writeText(code);
+      }
+      return {
+        code,
+        strippedBlocks: 0,
+        renamedJavaClass: null,
+        javaConstructorWarning: false,
+        charCount: code.length,
+      };
+    }
+    return invoke<SubmissionCopyResult>("copy_submission_code", { language, code });
+  },
+
+  async readCaseOutputChunk(
+    outputRefId: string,
+    stream: OutputStreamKind,
+    offsetBytes: number,
+    maxBytes = 65536,
+  ): Promise<OutputChunk> {
+    return invoke<OutputChunk>("read_case_output_chunk", {
+      outputRefId,
+      stream,
+      offsetBytes,
+      maxBytes,
+    });
+  },
+
+  async saveCaseOutputFile(
+    outputRefId: string,
+    stream: OutputStreamKind,
+    filePath: string,
+  ): Promise<void> {
+    await invoke("save_case_output_file", { outputRefId, stream, filePath });
+  },
+
+  async getBuildCacheStats(): Promise<BuildCacheStats> {
+    if (!isTauriRuntime()) return { entryCount: 0, totalBytes: 0 };
+    return invoke<BuildCacheStats>("get_build_cache_stats");
+  },
+
+  async clearBuildCache(): Promise<BuildCacheStats> {
+    if (!isTauriRuntime()) return { entryCount: 0, totalBytes: 0 };
+    return invoke<BuildCacheStats>("clear_build_cache");
+  },
+
+  async getPchStatus(): Promise<PchStatusInfo> {
+    if (!isTauriRuntime()) {
+      return { state: "disabled", detail: "Browser preview mode" };
+    }
+    return invoke<PchStatusInfo>("get_pch_status");
+  },
+
+  async loadSnippets(): Promise<SnippetBundle> {
+    if (!isTauriRuntime()) return { snippets: [], rawFiles: {} };
+    return invoke<SnippetBundle>("load_snippets");
+  },
+
+  async saveSnippetFile(fileKey: string, rawJsonc: string): Promise<SnippetBundle> {
+    if (!isTauriRuntime()) return { snippets: [], rawFiles: { [fileKey]: rawJsonc } };
+    return invoke<SnippetBundle>("save_snippet_file", { fileKey, rawJsonc });
+  },
+
+  async importSnippetFile(sourcePath: string, targetKey: string): Promise<SnippetBundle> {
+    return invoke<SnippetBundle>("import_snippet_file", { sourcePath, targetKey });
+  },
+
   async pickSavePath(defaultName: string, language: Language): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     const ext = language === "cpp" ? "cpp" : language === "python" ? "py" : "java";
@@ -181,12 +261,36 @@ export const ipc = {
     return typeof selected === "string" ? selected : null;
   },
 
+  async pickTextSavePath(defaultName: string): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    const selected = await save({
+      defaultPath: defaultName,
+      filters: [
+        { name: "Text File", extensions: ["txt", "out", "log"] },
+        { name: "All Files", extensions: ["*"] },
+      ],
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+
   async pickOpenPath(): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     const selected = await open({
       multiple: false,
       filters: [
         { name: "CP Source", extensions: ["cpp", "cc", "cxx", "py", "java"] },
+        { name: "All Files", extensions: ["*"] },
+      ],
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+
+  async pickSnippetOpenPath(): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    const selected = await open({
+      multiple: false,
+      filters: [
+        { name: "VS Code Snippets", extensions: ["code-snippets", "json"] },
         { name: "All Files", extensions: ["*"] },
       ],
     });

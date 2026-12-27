@@ -32,6 +32,7 @@ export default defineConfig({
             "@codemirror/lang-python",
             "@codemirror/lang-java",
           ],
+          "codemirror-vim": ["@replit/codemirror-vim"],
         },
       },
     },

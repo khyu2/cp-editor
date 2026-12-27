@@ -1,12 +1,20 @@
 import { AlertCircle, Columns2, Plus, Rows2 } from "lucide-react";
 import { TestCaseRow } from "@/features/testcase/TestCaseRow";
 import type { TabRunState } from "@/stores/useEditorStore";
-import type { CheckerMode, DiffViewMode, TabSession, TestCaseInput } from "@/types/ipc";
+import type {
+  CheckerMode,
+  DiffViewMode,
+  OutputStreamKind,
+  TabSession,
+  TestCaseInput,
+} from "@/types/ipc";
 
 interface TestCasePanelProps {
   tab: TabSession;
   runState: TabRunState;
+  selectedCaseId: string | null;
   diffMode: DiffViewMode;
+  onSelectCase: (caseId: string) => void;
   onDiffModeChange: (mode: DiffViewMode) => void;
   onCheckerChange: (checker: CheckerMode) => void;
   onAddCase: () => void;
@@ -17,6 +25,7 @@ interface TestCasePanelProps {
   onDeleteCase: (caseId: string) => void;
   onRunSingleCase: (caseId: string) => void;
   onJumpToLine: (line: number) => void;
+  onViewFullOutput: (outputRefId: string, stream: OutputStreamKind, caseNumber: number) => void;
 }
 
 function checkerKey(mode: CheckerMode): string {
@@ -42,7 +51,9 @@ function checkerFromKey(key: string): CheckerMode {
 export function TestCasePanel({
   tab,
   runState,
+  selectedCaseId,
   diffMode,
+  onSelectCase,
   onDiffModeChange,
   onCheckerChange,
   onAddCase,
@@ -50,6 +61,7 @@ export function TestCasePanel({
   onDeleteCase,
   onRunSingleCase,
   onJumpToLine,
+  onViewFullOutput,
 }: TestCasePanelProps) {
   const total = tab.testCases.length;
   const passed = tab.testCases.filter(
@@ -155,10 +167,13 @@ export function TestCasePanel({
             testCase={tc}
             result={runState.caseResults[tc.id]}
             isRunning={Boolean(runState.runningCaseIds[tc.id])}
+            isSelected={selectedCaseId === tc.id}
             diffMode={diffMode}
+            onSelect={() => onSelectCase(tc.id)}
             onUpdate={(patch) => onUpdateCase(tc.id, patch)}
             onRunSingle={() => onRunSingleCase(tc.id)}
             onDelete={() => onDeleteCase(tc.id)}
+            onViewFullOutput={onViewFullOutput}
           />
         ))}
       </div>

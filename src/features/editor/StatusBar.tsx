@@ -4,18 +4,31 @@ interface StatusBarProps {
   tab: TabSession;
   profile: LanguageProfile;
   cursor: { line: number; col: number };
+  vimStatus: string | null;
   compileOutcome: CompileOutcome | null;
 }
 
-export function StatusBar({ tab, profile, cursor, compileOutcome }: StatusBarProps) {
+export function StatusBar({
+  tab,
+  profile,
+  cursor,
+  vimStatus,
+  compileOutcome,
+}: StatusBarProps) {
   return (
     <footer className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-subtle px-3 font-mono text-[11px] text-fg-muted">
       <div className="flex min-w-0 items-center gap-3">
-        <span className="truncate max-w-[340px]" title={tab.filePath ?? "Unsaved Scratchpad"}>
+        {vimStatus && (
+          <>
+            <span className="font-semibold text-fg">{vimStatus}</span>
+            <span className="text-fg-faint">|</span>
+          </>
+        )}
+        <span className="max-w-[300px] truncate" title={tab.filePath ?? "Unsaved Scratchpad"}>
           {tab.filePath ?? "Scratchpad (Hot Exit)"}
         </span>
         <span className="text-fg-faint">|</span>
-        <span className="truncate max-w-[260px]" title={profile.compilerPath}>
+        <span className="max-w-[240px] truncate" title={profile.compilerPath}>
           {profile.compilerPath}
         </span>
         {compileOutcome && (
@@ -27,7 +40,9 @@ export function StatusBar({ tab, profile, cursor, compileOutcome }: StatusBarPro
               }`}
             >
               {compileOutcome.success
-                ? `Built ${compileOutcome.elapsedMs}ms`
+                ? compileOutcome.cacheHit
+                  ? `Cached (0ms)${compileOutcome.pchUsed ? " · PCH" : ""}`
+                  : `Built ${compileOutcome.elapsedMs}ms${compileOutcome.pchUsed ? " · PCH" : ""}`
                 : `Compile Error (${compileOutcome.diagnostics.length})`}
             </span>
           </>
@@ -37,7 +52,7 @@ export function StatusBar({ tab, profile, cursor, compileOutcome }: StatusBarPro
         <span>
           Ln {cursor.line}, Col {cursor.col}
         </span>
-        <span className="text-fg-faint">⌘↵ Run · ⌘. Stop · ⌘S Save</span>
+        <span className="text-fg-faint">⌘↵ Run · ⌘⇧↵ Case · ⌘⇧C Copy · ⌘. Stop</span>
       </div>
     </footer>
   );

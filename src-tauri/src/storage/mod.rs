@@ -1,5 +1,12 @@
+pub mod snippets;
+
 use crate::error::{AppError, AppResult};
-use crate::models::{AppSettings, HotExitSession, Language, LoadedSourceFile, SidecarData};
+use crate::models::{
+    AppSettings, HotExitSession, Language, LoadedSourceFile, SidecarData, SnippetBundle,
+};
+use crate::storage::snippets::{
+    load_bundle_from_dir, parse_vscode_snippets, snippet_file_path, snippet_key_to_scope,
+};
 use crate::toolchain::default_settings;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -27,6 +34,27 @@ impl StorageService {
 
     fn session_path(&self) -> PathBuf {
         self.data_dir.join("session.json")
+    }
+
+    fn snippets_dir(&self) -> PathBuf {
+        self.data_dir.join("snippets")
+    }
+
+    pub fn load_snippets(&self) -> AppResult<SnippetBundle> {
+        load_bundle_from_dir(&self.snippets_dir())
+    }
+
+    pub fn save_snippet_file(&self, key: &str, raw_jsonc: &str) -> AppResult<SnippetBundle> {
+        let target = snippet_file_path(&self.snippets_dir(), key)?;
+        // Validate syntax before persisting.
+        let _ = parse_vscode_snippets(raw_jsonc, snippet_key_to_scope(key))?;
+        atomic_write(&target, raw_jsonc.as_bytes())?;
+        self.load_snippets()
+    }
+
+    pub fn import_snippet_file(&self, source_path: &Path, key: &str) -> AppResult<SnippetBundle> {
+        let raw = std::fs::read_to_string(source_path)?;
+        self.save_snippet_file(key, &raw)
     }
 
     pub fn load_settings(&self) -> AppResult<AppSettings> {

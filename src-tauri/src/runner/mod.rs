@@ -1,13 +1,15 @@
 pub mod executor;
 pub mod limiter;
+pub mod output_store;
 pub mod platform;
 
-use crate::compiler::{compile_source, CompiledArtifact};
+use crate::compiler::{CompileOptions, CompiledArtifact, CompilerService};
 use crate::models::{
     CompileOutcome, LanguageProfile, RunCaseFinishEvent, RunCaseStartEvent, RunCompileEvent,
     RunCompletedEvent, RunRequest,
 };
 use crate::runner::executor::{run_single_case, CaseExecOptions};
+use crate::runner::output_store::OutputStore;
 use crate::runner::platform::kill_process_tree;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -49,14 +51,24 @@ struct ActiveRunHandle {
     active_pids: Arc<Mutex<HashSet<u32>>>,
 }
 
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub struct RunManager {
     active_runs: Arc<Mutex<HashMap<String, ActiveRunHandle>>>,
+    compiler: CompilerService,
+    output_store: OutputStore,
 }
 
 impl RunManager {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(compiler: CompilerService, output_store: OutputStore) -> Self {
+        Self {
+            active_runs: Arc::new(Mutex::new(HashMap::new())),
+            compiler,
+            output_store,
+        }
+    }
+
+    pub fn output_store(&self) -> &OutputStore {
+        &self.output_store
     }
 
     pub fn cancel_tab(&self, tab_id: &str) {
@@ -75,10 +87,12 @@ impl RunManager {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn start_run(
         &self,
         request: RunRequest,
         profile: LanguageProfile,
+        compile_options: CompileOptions,
         default_ole_bytes: usize,
         default_concurrency: usize,
         on_event: RunEventCallback,
@@ -100,12 +114,17 @@ impl RunManager {
         }
 
         let runs_ref = Arc::clone(&self.active_runs);
+        let compiler = self.compiler.clone();
+        let output_store = self.output_store.clone();
         tauri::async_runtime::spawn(execute_run(
             runs_ref,
+            compiler,
+            output_store,
             active_pids,
             cancel_rx,
             request,
             profile,
+            compile_options,
             default_ole_bytes,
             default_concurrency,
             on_event,
@@ -116,10 +135,13 @@ impl RunManager {
 #[allow(clippy::too_many_arguments)]
 async fn execute_run(
     runs_ref: Arc<Mutex<HashMap<String, ActiveRunHandle>>>,
+    compiler: CompilerService,
+    output_store: OutputStore,
     active_pids: Arc<Mutex<HashSet<u32>>>,
     cancel_rx: watch::Receiver<bool>,
     request: RunRequest,
     profile: LanguageProfile,
+    compile_options: CompileOptions,
     default_ole_bytes: usize,
     default_concurrency: usize,
     on_event: RunEventCallback,
@@ -127,7 +149,9 @@ async fn execute_run(
     let tab_id = request.tab_id.clone();
     let run_id = request.run_id.clone();
 
-    let cancelled = if let Some(artifact) = compile_for_run(&request, &profile, &on_event).await {
+    let cancelled = if let Some(artifact) =
+        compile_for_run(&compiler, &request, &profile, compile_options, &on_event).await
+    {
         if *cancel_rx.borrow() {
             true
         } else {
@@ -137,6 +161,7 @@ async fn execute_run(
                 default_ole_bytes,
                 default_concurrency,
                 &active_pids,
+                &output_store,
                 &cancel_rx,
                 &on_event,
             )
@@ -156,17 +181,15 @@ async fn execute_run(
 }
 
 async fn compile_for_run(
+    compiler: &CompilerService,
     request: &RunRequest,
     profile: &LanguageProfile,
+    compile_options: CompileOptions,
     on_event: &RunEventCallback,
 ) -> Option<Arc<CompiledArtifact>> {
-    let compile_res = compile_source(
-        request.language,
-        &request.code,
-        profile,
-        request.memory_limit_mb,
-    )
-    .await;
+    let compile_res = compiler
+        .compile(request.language, &request.code, profile, compile_options)
+        .await;
 
     let (outcome, artifact) = match compile_res {
         Ok((outcome, artifact)) => (outcome, artifact.map(Arc::new)),
@@ -176,6 +199,8 @@ async fn compile_for_run(
                 elapsed_ms: 0,
                 stderr: err.to_string(),
                 diagnostics: vec![],
+                cache_hit: false,
+                pch_used: false,
             },
             None,
         ),
@@ -190,12 +215,14 @@ async fn compile_for_run(
     artifact
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_cases(
     request: RunRequest,
     artifact: Arc<CompiledArtifact>,
     default_ole_bytes: usize,
     default_concurrency: usize,
     active_pids: &Arc<Mutex<HashSet<u32>>>,
+    output_store: &OutputStore,
     cancel_rx: &watch::Receiver<bool>,
     on_event: &RunEventCallback,
 ) {
@@ -207,6 +234,7 @@ async fn execute_cases(
     let semaphore = Arc::new(Semaphore::new(concurrency));
     let opts = Arc::new(CaseExecOptions {
         time_limit_ms: request.time_limit_ms,
+        memory_limit_mb: request.memory_limit_mb,
         ole_limit_bytes,
         checker: request.checker,
     });
@@ -217,6 +245,7 @@ async fn execute_cases(
         let art = Arc::clone(&artifact);
         let opts = Arc::clone(&opts);
         let pids = Arc::clone(active_pids);
+        let store = output_store.clone();
         let rx = cancel_rx.clone();
         let emit = Arc::clone(on_event);
         let run_id = request.run_id.clone();
@@ -238,7 +267,7 @@ async fn execute_cases(
                 case_id: case.id.clone(),
             }));
 
-            let result = run_single_case(&art, &case, &opts, &pids, rx).await;
+            let result = run_single_case(&art, &case, &opts, &pids, &store, rx).await;
 
             emit(RunEvent::CaseFinished(RunCaseFinishEvent {
                 run_id,
@@ -273,6 +302,7 @@ mod tests {
     use crate::toolchain::detect::detect_toolchains;
     use std::sync::mpsc;
     use std::time::Duration;
+    use tempfile::tempdir;
 
     fn collect_until_completed(rx: &mpsc::Receiver<RunEvent>, timeout: Duration) -> Vec<RunEvent> {
         let mut events = Vec::new();
@@ -290,6 +320,8 @@ mod tests {
 
     #[test]
     fn start_run_works_outside_tokio_runtime() {
+        let dir = tempdir().unwrap();
+        let compiler = CompilerService::new(dir.path().to_path_buf()).unwrap();
         let detected = detect_toolchains();
         let py_profile = detected
             .recommended
@@ -297,7 +329,7 @@ mod tests {
             .cloned()
             .expect("python profile");
 
-        let manager = RunManager::new();
+        let manager = RunManager::new(compiler, OutputStore::new());
         let (tx, rx) = mpsc::channel();
 
         manager.start_run(
@@ -325,6 +357,7 @@ mod tests {
                 max_concurrency: Some(2),
             },
             py_profile,
+            CompileOptions::default(),
             64 * 1024,
             2,
             Arc::new(move |event| {
@@ -356,6 +389,8 @@ mod tests {
 
     #[test]
     fn cancel_tab_stops_active_run_outside_tokio_runtime() {
+        let dir = tempdir().unwrap();
+        let compiler = CompilerService::new(dir.path().to_path_buf()).unwrap();
         let detected = detect_toolchains();
         let py_profile = detected
             .recommended
@@ -363,7 +398,7 @@ mod tests {
             .cloned()
             .expect("python profile");
 
-        let manager = RunManager::new();
+        let manager = RunManager::new(compiler, OutputStore::new());
         let (tx, rx) = mpsc::channel();
 
         manager.start_run(
@@ -384,6 +419,7 @@ mod tests {
                 max_concurrency: Some(1),
             },
             py_profile,
+            CompileOptions::default(),
             64 * 1024,
             1,
             Arc::new(move |event| {
@@ -391,7 +427,6 @@ mod tests {
             }),
         );
 
-        // Wait until the case has actually started before cancelling.
         loop {
             let ev = rx
                 .recv_timeout(Duration::from_secs(5))

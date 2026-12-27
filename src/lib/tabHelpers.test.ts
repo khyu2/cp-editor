@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_TEMPLATES } from "@/lib/ipc";
 import {
   createScratchTab,
+  formatMemoryKb,
   groupTabsForBar,
   mergeCompanionProblem,
 } from "@/lib/tabHelpers";
@@ -62,5 +63,13 @@ describe("mergeCompanionProblem", () => {
     expect(groups[0].label).toBeNull();
     expect(groups[1].label).toBe("Round 4");
     expect(groups[1].tabs).toHaveLength(2);
+  });
+});
+
+describe("formatMemoryKb", () => {
+  it("formats KB under 1MB and MB at or above 1MB", () => {
+    expect(formatMemoryKb(512)).toBe("512 KB");
+    expect(formatMemoryKb(1024)).toBe("1.0 MB");
+    expect(formatMemoryKb(12800)).toBe("12.5 MB");
   });
 });

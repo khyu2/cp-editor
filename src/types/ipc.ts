@@ -7,6 +7,7 @@ export type Verdict =
   | "AC"
   | "WA"
   | "TLE"
+  | "MLE"
   | "RE"
   | "OLE"
   | "CE"
@@ -14,6 +15,7 @@ export type Verdict =
 
 export type DiffOp = "equal" | "delete" | "insert";
 export type DiffViewMode = "side-by-side" | "unified";
+export type OutputStreamKind = "stdout" | "stderr";
 
 export interface Diagnostic {
   line: number;
@@ -45,6 +47,8 @@ export interface CompileOutcome {
   elapsedMs: number;
   stderr: string;
   diagnostics: Diagnostic[];
+  cacheHit: boolean;
+  pchUsed: boolean;
 }
 
 export interface CaseRunResult {
@@ -57,6 +61,7 @@ export interface CaseRunResult {
   stderr: PreviewText;
   diff: DiffLine[];
   message: string | null;
+  outputRefId: string | null;
 }
 
 export interface TestCaseInput {
@@ -145,6 +150,11 @@ export interface AppSettings {
   oleLimitKb: number;
   maxConcurrency: number;
   fontSize: number;
+  vimMode: boolean;
+  binaryCacheEnabled: boolean;
+  cppPchEnabled: boolean;
+  stripLocalOnCopy: boolean;
+  javaForceMainOnCopy: boolean;
   profiles: Record<Language, LanguageProfile>;
   templates: Record<Language, string>;
 }
@@ -193,4 +203,43 @@ export interface CompanionStatus {
   running: boolean;
   port: number;
   error: string | null;
+}
+
+export interface OutputChunk {
+  text: string;
+  offsetBytes: number;
+  nextOffsetBytes: number;
+  totalBytes: number;
+  hasMore: boolean;
+}
+
+export interface PchStatusInfo {
+  state: "ready" | "available" | "unsupported" | "disabled";
+  detail: string;
+}
+
+export interface BuildCacheStats {
+  entryCount: number;
+  totalBytes: number;
+}
+
+export interface SubmissionCopyResult {
+  code: string;
+  strippedBlocks: number;
+  renamedJavaClass: string | null;
+  javaConstructorWarning: boolean;
+  charCount: number;
+}
+
+export interface CodeSnippet {
+  name: string;
+  prefixes: string[];
+  body: string;
+  description: string | null;
+  scope: Language[];
+}
+
+export interface SnippetBundle {
+  snippets: CodeSnippet[];
+  rawFiles: Record<string, string>;
 }

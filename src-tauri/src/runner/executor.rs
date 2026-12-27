@@ -4,24 +4,24 @@ use crate::checker::{
 use crate::compiler::CompiledArtifact;
 use crate::models::{CaseRunResult, CheckerMode, PreviewText, TestCaseInput, Verdict};
 use crate::runner::limiter::{read_stream_capped, CappedReadResult};
-use crate::runner::platform::{configure_isolated_command, kill_process_tree};
+use crate::runner::output_store::OutputStore;
+use crate::runner::platform::{kill_process_tree, ProcessExitInfo, SpawnedProcess};
 use std::collections::HashSet;
-use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncRead, AsyncWriteExt};
-use tokio::process::Command;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
 pub struct CaseExecOptions {
     pub time_limit_ms: u64,
+    pub memory_limit_mb: u64,
     pub ole_limit_bytes: usize,
     pub checker: CheckerMode,
 }
 
 enum OutcomeState {
-    Exited(std::io::Result<ExitStatus>),
+    Exited(std::io::Result<ProcessExitInfo>),
     TimedOut,
     Ole,
     Cancelled,
@@ -32,45 +32,46 @@ pub async fn run_single_case(
     case: &TestCaseInput,
     opts: &CaseExecOptions,
     active_pids: &Arc<Mutex<HashSet<u32>>>,
+    output_store: &OutputStore,
     mut cancel_rx: watch::Receiver<bool>,
 ) -> CaseRunResult {
     if *cancel_rx.borrow() {
         return killed_result(&case.id, 0);
     }
 
-    let mut cmd = Command::new(&artifact.command);
-    cmd.args(&artifact.args)
-        .current_dir(&artifact.cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    configure_isolated_command(&mut cmd);
-
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
+    let mut proc = match SpawnedProcess::spawn(&artifact.command, &artifact.args, &artifact.cwd) {
+        Ok(p) => p,
         Err(err) => return spawn_error_result(&case.id, err),
     };
 
-    let pid = child.id();
+    let pid = proc.pid;
     register_pid(active_pids, pid);
 
-    let stdin_task = spawn_stdin_writer(child.stdin.take(), case.input.as_bytes().to_vec());
+    let stdin_task = spawn_stdin_writer(proc.stdin.take(), case.input.as_bytes().to_vec());
     let ole_notify = Arc::new(Notify::new());
 
     let stdout_task = spawn_capped_reader(
-        child.stdout.take(),
+        proc.stdout.take(),
         opts.ole_limit_bytes,
         Arc::clone(&ole_notify),
     );
-    let stderr_task =
-        spawn_capped_reader(child.stderr.take(), opts.ole_limit_bytes, Arc::clone(&ole_notify));
+    let stderr_task = spawn_capped_reader(
+        proc.stderr.take(),
+        opts.ole_limit_bytes,
+        Arc::clone(&ole_notify),
+    );
 
     let started = Instant::now();
     let timeout = Duration::from_millis(opts.time_limit_ms.max(100));
+    let mut wait_handle = proc.spawn_wait();
 
     let state = tokio::select! {
-        status = child.wait() => OutcomeState::Exited(status),
+        wait_res = &mut wait_handle => {
+            match wait_res {
+                Ok(io_res) => OutcomeState::Exited(io_res),
+                Err(join_err) => OutcomeState::Exited(Err(std::io::Error::other(join_err))),
+            }
+        }
         _ = tokio::time::sleep(timeout) => OutcomeState::TimedOut,
         _ = ole_notify.notified() => OutcomeState::Ole,
         _ = wait_for_cancel(&mut cancel_rx) => OutcomeState::Cancelled,
@@ -79,11 +80,8 @@ pub async fn run_single_case(
     let elapsed_ms = started.elapsed().as_millis() as u64;
 
     if !matches!(state, OutcomeState::Exited(_)) {
-        if let Some(p) = pid {
-            kill_process_tree(p);
-        }
-        let _ = child.kill().await;
-        let _ = child.wait().await;
+        kill_process_tree(pid);
+        let _ = wait_handle.await;
     }
 
     unregister_pid(active_pids, pid);
@@ -97,14 +95,15 @@ pub async fn run_single_case(
         opts,
         state,
         elapsed_ms,
-        &stdout_raw,
-        &stderr_raw,
+        stdout_raw,
+        stderr_raw,
         stdout_ole || stderr_ole,
+        output_store,
     )
 }
 
 fn spawn_stdin_writer(
-    stdin: Option<tokio::process::ChildStdin>,
+    stdin: Option<Box<dyn AsyncWrite + Unpin + Send>>,
     data: Vec<u8>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -123,8 +122,8 @@ async fn wait_for_cancel(cancel_rx: &mut watch::Receiver<bool>) {
     }
 }
 
-fn spawn_capped_reader<R: AsyncRead + Unpin + Send + 'static>(
-    pipe: Option<R>,
+fn spawn_capped_reader(
+    pipe: Option<Box<dyn AsyncRead + Unpin + Send>>,
     limit_bytes: usize,
     ole_notify: Arc<Notify>,
 ) -> JoinHandle<std::io::Result<CappedReadResult>> {
@@ -154,17 +153,24 @@ async fn collect_stream(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_verdict_result(
     case: &TestCaseInput,
     opts: &CaseExecOptions,
     state: OutcomeState,
     elapsed_ms: u64,
-    stdout_raw: &str,
-    stderr_raw: &str,
+    stdout_raw: String,
+    stderr_raw: String,
     stream_ole: bool,
+    output_store: &OutputStore,
 ) -> CaseRunResult {
-    let stdout = truncate_preview(stdout_raw, PREVIEW_LIMIT_BYTES);
-    let stderr = truncate_preview(stderr_raw, PREVIEW_LIMIT_BYTES);
+    let stdout = truncate_preview(&stdout_raw, PREVIEW_LIMIT_BYTES);
+    let stderr = truncate_preview(&stderr_raw, PREVIEW_LIMIT_BYTES);
+    let output_ref_id = if stdout.truncated || stderr.truncated {
+        Some(output_store.put(stdout_raw.clone(), stderr_raw.clone()))
+    } else {
+        None
+    };
 
     match state {
         OutcomeState::Cancelled => killed_result(&case.id, elapsed_ms),
@@ -178,20 +184,39 @@ fn build_verdict_result(
             stderr,
             diff: vec![],
             message: Some(format!("Exceeded {} ms limit", opts.time_limit_ms)),
+            output_ref_id,
         },
-        OutcomeState::Ole => ole_result(&case.id, elapsed_ms, opts.ole_limit_bytes, stdout, stderr),
-        OutcomeState::Exited(status_res) => {
+        OutcomeState::Ole => ole_result(
+            &case.id,
+            elapsed_ms,
+            opts.ole_limit_bytes,
+            stdout,
+            stderr,
+            output_ref_id,
+        ),
+        OutcomeState::Exited(info_res) => {
             if stream_ole {
-                return ole_result(&case.id, elapsed_ms, opts.ole_limit_bytes, stdout, stderr);
+                return ole_result(
+                    &case.id,
+                    elapsed_ms,
+                    opts.ole_limit_bytes,
+                    stdout,
+                    stderr,
+                    output_ref_id,
+                );
             }
-            let exit_code = status_res.as_ref().ok().and_then(|s| s.code());
-            let success = status_res.as_ref().map(|s| s.success()).unwrap_or(false);
+
+            let (exit_code, success, memory_kb) = match &info_res {
+                Ok(info) => (info.status.code(), info.status.success(), info.peak_memory_kb),
+                Err(_) => (None, false, None),
+            };
+
             if !success {
                 return CaseRunResult {
                     case_id: case.id.clone(),
                     verdict: Verdict::Re,
                     time_ms: elapsed_ms,
-                    memory_kb: None,
+                    memory_kb,
                     exit_code,
                     stdout,
                     stderr,
@@ -200,40 +225,64 @@ fn build_verdict_result(
                         Some(code) => format!("Exited with status {code}"),
                         None => "Terminated by signal".to_string(),
                     }),
+                    output_ref_id,
                 };
             }
 
-            let is_ac = evaluate_output(&case.expected, stdout_raw, &opts.checker);
+            if let Some(mem_kb) = memory_kb {
+                let limit_kb = opts.memory_limit_mb.saturating_mul(1024);
+                if limit_kb > 0 && mem_kb > limit_kb {
+                    return CaseRunResult {
+                        case_id: case.id.clone(),
+                        verdict: Verdict::Mle,
+                        time_ms: elapsed_ms,
+                        memory_kb: Some(mem_kb),
+                        exit_code,
+                        stdout,
+                        stderr,
+                        diff: vec![],
+                        message: Some(format!(
+                            "Exceeded {} MB limit ({:.1} MB used)",
+                            opts.memory_limit_mb,
+                            mem_kb as f64 / 1024.0
+                        )),
+                        output_ref_id,
+                    };
+                }
+            }
+
+            let is_ac = evaluate_output(&case.expected, &stdout_raw, &opts.checker);
             let diff = if is_ac {
                 vec![]
             } else {
-                build_diff(&case.expected, stdout_raw, DIFF_MAX_LINES)
+                build_diff(&case.expected, &stdout_raw, DIFF_MAX_LINES)
             };
 
             CaseRunResult {
                 case_id: case.id.clone(),
                 verdict: if is_ac { Verdict::Ac } else { Verdict::Wa },
                 time_ms: elapsed_ms,
-                memory_kb: None,
+                memory_kb,
                 exit_code,
                 stdout,
                 stderr,
                 diff,
                 message: None,
+                output_ref_id,
             }
         }
     }
 }
 
-fn register_pid(active_pids: &Arc<Mutex<HashSet<u32>>>, pid: Option<u32>) {
-    if let (Some(p), Ok(mut guard)) = (pid, active_pids.lock()) {
-        guard.insert(p);
+fn register_pid(active_pids: &Arc<Mutex<HashSet<u32>>>, pid: u32) {
+    if let Ok(mut guard) = active_pids.lock() {
+        guard.insert(pid);
     }
 }
 
-fn unregister_pid(active_pids: &Arc<Mutex<HashSet<u32>>>, pid: Option<u32>) {
-    if let (Some(p), Ok(mut guard)) = (pid, active_pids.lock()) {
-        guard.remove(&p);
+fn unregister_pid(active_pids: &Arc<Mutex<HashSet<u32>>>, pid: u32) {
+    if let Ok(mut guard) = active_pids.lock() {
+        guard.remove(&pid);
     }
 }
 
@@ -256,6 +305,7 @@ fn spawn_error_result(case_id: &str, err: std::io::Error) -> CaseRunResult {
         stderr: truncate_preview(&err.to_string(), PREVIEW_LIMIT_BYTES),
         diff: vec![],
         message: Some(format!("Failed to start process: {err}")),
+        output_ref_id: None,
     }
 }
 
@@ -265,6 +315,7 @@ fn ole_result(
     ole_limit_bytes: usize,
     stdout: PreviewText,
     stderr: PreviewText,
+    output_ref_id: Option<String>,
 ) -> CaseRunResult {
     CaseRunResult {
         case_id: case_id.to_string(),
@@ -276,6 +327,7 @@ fn ole_result(
         stderr,
         diff: vec![],
         message: Some(format!("Output exceeded {} KB limit", ole_limit_bytes / 1024)),
+        output_ref_id,
     }
 }
 
@@ -290,6 +342,7 @@ fn killed_result(case_id: &str, time_ms: u64) -> CaseRunResult {
         stderr: empty_preview(),
         diff: vec![],
         message: Some("Cancelled by user".to_string()),
+        output_ref_id: None,
     }
 }
 
@@ -301,9 +354,10 @@ mod tests {
     use crate::toolchain::detect::detect_toolchains;
 
     #[tokio::test]
-    async fn executes_python_ac_wa_tle_ole_re() {
+    async fn executes_python_ac_wa_tle_ole_mle_and_measures_memory() {
         let detected = detect_toolchains();
         let py_profile = detected.recommended.get(&Language::Python).unwrap();
+        let store = OutputStore::new();
 
         let ac_code = "import sys\na, b = map(int, input().split())\nprint('dbg', file=sys.stderr)\nprint(a + b)\n";
         let (outcome, artifact) = compile_source(Language::Python, ac_code, py_profile, 256)
@@ -316,6 +370,7 @@ mod tests {
         let (_tx, rx) = watch::channel(false);
         let opts = CaseExecOptions {
             time_limit_ms: 2000,
+            memory_limit_mb: 512,
             ole_limit_bytes: 64 * 1024,
             checker: CheckerMode::TokenIgnoreWhitespace,
         };
@@ -329,11 +384,35 @@ mod tests {
             },
             &opts,
             &active_pids,
+            &store,
             rx.clone(),
         )
         .await;
         assert_eq!(ac_res.verdict, Verdict::Ac);
         assert_eq!(ac_res.stderr.text.trim(), "dbg");
+        assert!(ac_res.memory_kb.unwrap_or(0) > 0, "expected Peak RSS measurement");
+
+        // MLE check with an intentionally tiny 1 MB limit (Python interpreter itself exceeds 1 MB)
+        let mle_opts = CaseExecOptions {
+            time_limit_ms: 2000,
+            memory_limit_mb: 1,
+            ole_limit_bytes: 64 * 1024,
+            checker: CheckerMode::TokenIgnoreWhitespace,
+        };
+        let mle_res = run_single_case(
+            &artifact,
+            &TestCaseInput {
+                id: "mle".into(),
+                input: "3 4\n".into(),
+                expected: "7\n".into(),
+            },
+            &mle_opts,
+            &active_pids,
+            &store,
+            rx.clone(),
+        )
+        .await;
+        assert_eq!(mle_res.verdict, Verdict::Mle);
 
         let wa_res = run_single_case(
             &artifact,
@@ -344,6 +423,7 @@ mod tests {
             },
             &opts,
             &active_pids,
+            &store,
             rx.clone(),
         )
         .await;
@@ -356,6 +436,7 @@ mod tests {
             .unwrap();
         let tle_opts = CaseExecOptions {
             time_limit_ms: 200,
+            memory_limit_mb: 512,
             ole_limit_bytes: 64 * 1024,
             checker: CheckerMode::TokenIgnoreWhitespace,
         };
@@ -368,6 +449,7 @@ mod tests {
             },
             &tle_opts,
             &active_pids,
+            &store,
             rx.clone(),
         )
         .await;
@@ -379,6 +461,7 @@ mod tests {
             .unwrap();
         let ole_opts = CaseExecOptions {
             time_limit_ms: 2000,
+            memory_limit_mb: 512,
             ole_limit_bytes: 1024,
             checker: CheckerMode::TokenIgnoreWhitespace,
         };
@@ -391,6 +474,7 @@ mod tests {
             },
             &ole_opts,
             &active_pids,
+            &store,
             rx,
         )
         .await;
@@ -398,8 +482,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn compiles_and_runs_cpp_and_java() {
+    async fn compiles_and_runs_cpp_and_java_with_memory_stats() {
         let detected = detect_toolchains();
+        let store = OutputStore::new();
 
         if !detected.cpp.is_empty() {
             let cpp_profile = detected.recommended.get(&Language::Cpp).unwrap();
@@ -419,14 +504,17 @@ mod tests {
                 },
                 &CaseExecOptions {
                     time_limit_ms: 2000,
+                    memory_limit_mb: 512,
                     ole_limit_bytes: 64 * 1024,
                     checker: CheckerMode::TokenIgnoreWhitespace,
                 },
                 &active_pids,
+                &store,
                 rx,
             )
             .await;
             assert_eq!(res.verdict, Verdict::Ac);
+            assert!(res.memory_kb.unwrap_or(0) > 0);
         }
 
         if !detected.javac.is_empty() && !detected.java.is_empty() {
@@ -447,10 +535,12 @@ mod tests {
                 },
                 &CaseExecOptions {
                     time_limit_ms: 5000,
+                    memory_limit_mb: 512,
                     ole_limit_bytes: 64 * 1024,
                     checker: CheckerMode::TokenIgnoreWhitespace,
                 },
                 &active_pids,
+                &store,
                 rx,
             )
             .await;

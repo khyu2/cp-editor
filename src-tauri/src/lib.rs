@@ -1,4 +1,5 @@
 pub mod checker;
+pub mod clipboard;
 pub mod commands;
 pub mod companion;
 pub mod compiler;
@@ -10,6 +11,8 @@ pub mod storage;
 pub mod toolchain;
 
 use crate::companion::CompanionServer;
+use crate::compiler::CompilerService;
+use crate::runner::output_store::OutputStore;
 use crate::runner::RunManager;
 use crate::state::AppState;
 use crate::storage::StorageService;
@@ -21,19 +24,28 @@ use tokio::sync::Mutex as AsyncMutex;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let data_dir = app
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| StorageService::default_app_data_dir());
+            let cache_dir = app
+                .path()
+                .app_cache_dir()
+                .unwrap_or_else(|_| CompilerService::default_cache_root());
+
             let storage = StorageService::new(data_dir)?;
             let settings = storage.load_settings()?;
             let initial_port = settings.companion_port;
+            let compiler = CompilerService::new(cache_dir)?;
+            let runner = RunManager::new(compiler.clone(), OutputStore::new());
 
             let state = AppState {
                 settings: RwLock::new(settings),
                 storage,
-                runner: RunManager::new(),
+                compiler,
+                runner,
                 companion: AsyncMutex::new(CompanionServer::new(initial_port)),
             };
 
@@ -69,6 +81,15 @@ pub fn run() {
             commands::load_source_file,
             commands::get_companion_status,
             commands::restart_companion,
+            commands::copy_submission_code,
+            commands::read_case_output_chunk,
+            commands::save_case_output_file,
+            commands::get_build_cache_stats,
+            commands::clear_build_cache,
+            commands::get_pch_status,
+            commands::load_snippets,
+            commands::save_snippet_file,
+            commands::import_snippet_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running CP Editor");

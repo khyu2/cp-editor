@@ -1,18 +1,27 @@
-import { ChevronDown, ChevronRight, Play, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Play, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { DiffViewer } from "@/features/testcase/DiffViewer";
-import { formatBytes } from "@/lib/tabHelpers";
-import type { CaseRunResult, DiffViewMode, TestCaseInput, Verdict } from "@/types/ipc";
+import { formatBytes, formatMemoryKb } from "@/lib/tabHelpers";
+import type {
+  CaseRunResult,
+  DiffViewMode,
+  OutputStreamKind,
+  TestCaseInput,
+  Verdict,
+} from "@/types/ipc";
 
 interface TestCaseRowProps {
   index: number;
   testCase: TestCaseInput;
   result?: CaseRunResult;
   isRunning: boolean;
+  isSelected: boolean;
   diffMode: DiffViewMode;
+  onSelect: () => void;
   onUpdate: (patch: Partial<Pick<TestCaseInput, "input" | "expected">>) => void;
   onRunSingle: () => void;
   onDelete: () => void;
+  onViewFullOutput: (outputRefId: string, stream: OutputStreamKind, caseNumber: number) => void;
 }
 
 function verdictMeta(verdict: Verdict | undefined, isRunning: boolean): {
@@ -30,6 +39,8 @@ function verdictMeta(verdict: Verdict | undefined, isRunning: boolean): {
       return { label: "WA", dotClass: "bg-wa", textClass: "text-wa" };
     case "TLE":
       return { label: "TLE", dotClass: "bg-tle", textClass: "text-tle" };
+    case "MLE":
+      return { label: "MLE", dotClass: "bg-tle", textClass: "text-tle" };
     case "RE":
       return { label: "RE", dotClass: "bg-re", textClass: "text-re" };
     case "OLE":
@@ -48,10 +59,13 @@ export function TestCaseRow({
   testCase,
   result,
   isRunning,
+  isSelected,
   diffMode,
+  onSelect,
   onUpdate,
   onRunSingle,
   onDelete,
+  onViewFullOutput,
 }: TestCaseRowProps) {
   const [stderrOpen, setStderrOpen] = useState(true);
   const meta = verdictMeta(result?.verdict, isRunning);
@@ -59,9 +73,14 @@ export function TestCaseRow({
   const showDiff = Boolean(result && result.verdict === "WA" && result.diff.length > 0);
 
   return (
-    <section className="px-3 py-3">
+    <section
+      onClick={onSelect}
+      className={`border-l-2 px-3 py-3 transition-colors ${
+        isSelected ? "border-l-border-strong bg-subtle/25" : "border-l-transparent"
+      }`}
+    >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
           <span className="font-mono text-xs font-medium tabular-nums text-fg-muted">
             #{index + 1}
           </span>
@@ -72,19 +91,23 @@ export function TestCaseRow({
           {result && (
             <span className="font-mono text-[11px] tabular-nums text-fg-faint">
               {result.timeMs} ms
+              {result.memoryKb !== null ? ` · ${formatMemoryKb(result.memoryKb)}` : ""}
             </span>
           )}
           {result?.message && (
-            <span className="truncate text-[11px] text-fg-muted">
+            <span className="truncate text-[11px] text-fg-muted" title={result.message}>
               {result.message}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={onRunSingle}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRunSingle();
+            }}
             disabled={isRunning}
             title={`Run case #${index + 1}`}
             className="flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-fg-muted transition-colors hover:bg-muted hover:text-fg disabled:opacity-40"
@@ -94,7 +117,10 @@ export function TestCaseRow({
           </button>
           <button
             type="button"
-            onClick={onDelete}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
             title={`Delete case #${index + 1}`}
             aria-label={`Delete case ${index + 1}`}
             className="flex h-6 w-6 items-center justify-center rounded text-fg-faint transition-colors hover:bg-muted hover:text-wa"
@@ -109,6 +135,7 @@ export function TestCaseRow({
           <div className="mb-1 text-[11px] font-medium text-fg-faint">Input</div>
           <textarea
             value={testCase.input}
+            onFocus={onSelect}
             onChange={(e) => onUpdate({ input: e.target.value })}
             rows={4}
             spellCheck={false}
@@ -120,6 +147,7 @@ export function TestCaseRow({
           <div className="mb-1 text-[11px] font-medium text-fg-faint">Expected</div>
           <textarea
             value={testCase.expected}
+            onFocus={onSelect}
             onChange={(e) => onUpdate({ expected: e.target.value })}
             rows={4}
             spellCheck={false}
@@ -133,24 +161,52 @@ export function TestCaseRow({
         <div className="mt-2 space-y-2">
           {showDiff ? (
             <div>
-              <div className="mb-1 flex items-center justify-between text-[11px] text-fg-faint">
+              <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-fg-faint">
                 <span>Diff ({diffMode === "side-by-side" ? "Split" : "Unified"})</span>
                 {result.stdout.truncated && (
-                  <span className="font-mono tabular-nums text-tle">
-                    Preview truncated (64 KB / {formatBytes(result.stdout.totalBytes)} — judged on full output)
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono tabular-nums text-tle">
+                      64 KB / {formatBytes(result.stdout.totalBytes)} (full judged)
+                    </span>
+                    {result.outputRefId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onViewFullOutput(result.outputRefId!, "stdout", index + 1)
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] text-fg hover:bg-muted"
+                      >
+                        <ExternalLink className="size-3" />
+                        <span>View Full</span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
               <DiffViewer lines={result.diff} mode={diffMode} />
             </div>
           ) : (
             <div>
-              <div className="mb-1 flex items-center justify-between text-[11px] text-fg-faint">
+              <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-fg-faint">
                 <span>Actual Output</span>
                 {result.stdout.truncated && (
-                  <span className="font-mono tabular-nums text-tle">
-                    Preview truncated (64 KB / {formatBytes(result.stdout.totalBytes)} — judged on full output)
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono tabular-nums text-tle">
+                      64 KB / {formatBytes(result.stdout.totalBytes)} (full judged)
+                    </span>
+                    {result.outputRefId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onViewFullOutput(result.outputRefId!, "stdout", index + 1)
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] text-fg hover:bg-muted"
+                      >
+                        <ExternalLink className="size-3" />
+                        <span>View Full</span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
               <pre className="cp-scroll m-0 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-subtle p-2 font-mono text-xs text-fg">
@@ -161,24 +217,38 @@ export function TestCaseRow({
 
           {hasStderr && (
             <div className="rounded-md border border-border bg-subtle/60">
-              <button
-                type="button"
-                onClick={() => setStderrOpen((v) => !v)}
-                className="flex w-full items-center justify-between px-2 py-1 text-[11px] font-medium text-fg-muted hover:text-fg"
-              >
-                <span className="inline-flex items-center gap-1 font-mono">
+              <div className="flex items-center justify-between px-2 py-1">
+                <button
+                  type="button"
+                  onClick={() => setStderrOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-fg-muted hover:text-fg"
+                >
                   {stderrOpen ? (
                     <ChevronDown className="size-3" />
                   ) : (
                     <ChevronRight className="size-3" />
                   )}
                   stderr
-                </span>
-                <span className="font-mono text-[10px] tabular-nums text-fg-faint">
-                  {formatBytes(result.stderr.totalBytes)}
-                  {result.stderr.truncated ? " (truncated)" : ""}
-                </span>
-              </button>
+                </button>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10px] tabular-nums text-fg-faint">
+                    {formatBytes(result.stderr.totalBytes)}
+                    {result.stderr.truncated ? " (truncated)" : ""}
+                  </span>
+                  {result.stderr.truncated && result.outputRefId && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onViewFullOutput(result.outputRefId!, "stderr", index + 1)
+                      }
+                      className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] text-fg hover:bg-muted"
+                    >
+                      <ExternalLink className="size-2.5" />
+                      <span>Full</span>
+                    </button>
+                  )}
+                </div>
+              </div>
               {stderrOpen && (
                 <pre className="cp-scroll m-0 max-h-36 overflow-auto whitespace-pre-wrap break-all border-t border-border px-2 py-1.5 font-mono text-xs text-re">
                   {result.stderr.text}

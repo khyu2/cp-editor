@@ -8,14 +8,17 @@ import {
 } from "@/lib/tabHelpers";
 import type {
   AppSettings,
+  BuildCacheStats,
   CaseRunResult,
   CheckerMode,
+  CodeSnippet,
   CompanionProblemPayload,
   CompanionStatus,
   CompileOutcome,
   DetectedToolchains,
   DiffViewMode,
   Language,
+  PchStatusInfo,
   RunCaseFinishEvent,
   RunCaseStartEvent,
   RunCompileEvent,
@@ -52,8 +55,13 @@ interface EditorStoreState {
   settings: AppSettings;
   detectedToolchains: DetectedToolchains | null;
   companionStatus: CompanionStatus;
+  snippets: CodeSnippet[];
+  snippetRawFiles: Record<string, string>;
+  cacheStats: BuildCacheStats;
+  pchStatus: PchStatusInfo | null;
   tabs: TabSession[];
   activeTabId: string;
+  selectedCaseIdByTab: Record<string, string>;
   runStates: Record<string, TabRunState>;
   diffMode: DiffViewMode;
   toast: ToastState | null;
@@ -64,6 +72,7 @@ interface EditorStoreState {
   showToast: (message: string, tone?: "info" | "error") => void;
   clearToast: () => void;
   requestJumpToLine: (line: number) => void;
+  setSelectedCaseId: (tabId: string, caseId: string) => void;
 
   addTab: (language?: Language) => void;
   closeTab: (tabId: string) => void;
@@ -72,6 +81,7 @@ interface EditorStoreState {
   setLanguage: (tabId: string, language: Language) => void;
   setChecker: (tabId: string, checker: CheckerMode) => void;
   setTimeLimit: (tabId: string, timeLimitMs: number) => void;
+  setMemoryLimit: (tabId: string, memoryLimitMb: number) => void;
 
   addTestCase: (tabId: string) => void;
   updateTestCase: (
@@ -91,10 +101,17 @@ interface EditorStoreState {
   onCaseFinish: (event: RunCaseFinishEvent) => void;
   onRunCompleted: (event: RunCompletedEvent) => void;
 
+  copySubmission: (tabId: string) => Promise<void>;
+  toggleVimMode: () => Promise<void>;
+
   saveTabToFile: (tabId: string, withSidecar: boolean, forceDialog?: boolean) => Promise<void>;
   openFileFromDisk: () => Promise<void>;
   saveSettings: (next: AppSettings) => Promise<void>;
   refreshDetectedToolchains: () => Promise<DetectedToolchains>;
+  refreshRuntimeMeta: () => Promise<void>;
+  clearBuildCache: () => Promise<void>;
+  saveSnippetFile: (fileKey: string, rawJsonc: string) => Promise<boolean>;
+  importSnippetFile: (targetKey: string) => Promise<void>;
 }
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -105,9 +122,7 @@ function scheduleSessionSave(get: () => EditorStoreState) {
   persistTimer = setTimeout(() => {
     const { tabs, activeTabId, hydrated } = get();
     if (!hydrated) return;
-    void ipc.saveSession({ activeTabId, tabs }).catch(() => {
-      // Non-fatal in preview or transient IO errors.
-    });
+    void ipc.saveSession({ activeTabId, tabs }).catch(() => {});
   }, 450);
 }
 
@@ -118,20 +133,29 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   settings: FALLBACK_SETTINGS,
   detectedToolchains: null,
   companionStatus: { running: false, port: 10043, error: null },
+  snippets: [],
+  snippetRawFiles: {},
+  cacheStats: { entryCount: 0, totalBytes: 0 },
+  pchStatus: null,
   tabs: [initialTab],
   activeTabId: initialTab.id,
+  selectedCaseIdByTab: {},
   runStates: {},
   diffMode: "side-by-side",
   toast: null,
   jumpRequest: null,
 
   hydrate: async () => {
-    const [settings, session, companionStatus, detected] = await Promise.all([
-      ipc.getSettings().catch(() => FALLBACK_SETTINGS),
-      ipc.loadSession().catch(() => ({ activeTabId: null, tabs: [] })),
-      ipc.getCompanionStatus().catch(() => ({ running: false, port: 10043, error: null })),
-      ipc.detectToolchains().catch(() => null),
-    ]);
+    const [settings, session, companionStatus, detected, snippetBundle, cacheStats, pchStatus] =
+      await Promise.all([
+        ipc.getSettings().catch(() => FALLBACK_SETTINGS),
+        ipc.loadSession().catch(() => ({ activeTabId: null, tabs: [] })),
+        ipc.getCompanionStatus().catch(() => ({ running: false, port: 10043, error: null })),
+        ipc.detectToolchains().catch(() => null),
+        ipc.loadSnippets().catch(() => ({ snippets: [], rawFiles: {} })),
+        ipc.getBuildCacheStats().catch(() => ({ entryCount: 0, totalBytes: 0 })),
+        ipc.getPchStatus().catch(() => null),
+      ]);
 
     const restoredTabs =
       session.tabs.length > 0
@@ -148,6 +172,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       settings,
       detectedToolchains: detected,
       companionStatus,
+      snippets: snippetBundle.snippets,
+      snippetRawFiles: snippetBundle.rawFiles,
+      cacheStats,
+      pchStatus,
       tabs: restoredTabs,
       activeTabId: activeId,
     });
@@ -162,13 +190,18 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       if (get().toast?.id === id) {
         set({ toast: null });
       }
-    }, 3200);
+    }, 3500);
   },
 
   clearToast: () => set({ toast: null }),
 
   requestJumpToLine: (line) =>
     set({ jumpRequest: { line, nonce: Date.now() + Math.random() } }),
+
+  setSelectedCaseId: (tabId, caseId) =>
+    set((state) => ({
+      selectedCaseIdByTab: { ...state.selectedCaseIdByTab, [tabId]: caseId },
+    })),
 
   addTab: (language) => {
     const { tabs, settings, activeTabId } = get();
@@ -263,6 +296,28 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     scheduleSessionSave(get);
   },
 
+  setMemoryLimit: (tabId, memoryLimitMb) => {
+    const clamped = Math.max(16, Math.min(8192, Math.round(memoryLimitMb)));
+    set((state) => ({
+      tabs: state.tabs.map((t) => {
+        if (t.id !== tabId) return t;
+        const problem = t.problem
+          ? { ...t.problem, memoryLimitMb: clamped }
+          : {
+              name: t.title,
+              group: null,
+              url: null,
+              timeLimitMs: state.settings.defaultTimeLimitMs,
+              memoryLimitMb: clamped,
+              batchId: null,
+              batchSize: null,
+            };
+        return { ...t, problem };
+      }),
+    }));
+    scheduleSessionSave(get);
+  },
+
   addTestCase: (tabId) => {
     set((state) => ({
       tabs: state.tabs.map((t) =>
@@ -334,6 +389,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     if (targetCases.length === 0) {
       showToast("실행할 테스트케이스가 없습니다.", "error");
       return;
+    }
+
+    if (onlyCaseIds && onlyCaseIds.length === 1) {
+      set((s) => ({
+        selectedCaseIdByTab: { ...s.selectedCaseIdByTab, [tabId]: onlyCaseIds[0] },
+      }));
     }
 
     const runId = generateId("run");
@@ -458,6 +519,29 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     });
   },
 
+  copySubmission: async (tabId) => {
+    const { tabs, showToast } = get();
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+
+    try {
+      const res = await ipc.copySubmissionCode(tab.language, tab.code);
+      const notes: string[] = [];
+      if (res.strippedBlocks > 0) notes.push(`로컬 블록 ${res.strippedBlocks}개 제거`);
+      if (res.renamedJavaClass) notes.push(`${res.renamedJavaClass} → Main`);
+      if (res.javaConstructorWarning) notes.push("생성자명 수동 확인 필요");
+      const suffix = notes.length > 0 ? ` (${notes.join(", ")})` : "";
+      showToast(`제출용 코드 복사 완료${suffix}`);
+    } catch (err) {
+      showToast(`복사 실패: ${String(err)}`, "error");
+    }
+  },
+
+  toggleVimMode: async () => {
+    const { settings, saveSettings } = get();
+    await saveSettings({ ...settings, vimMode: !settings.vimMode });
+  },
+
   saveTabToFile: async (tabId, withSidecar, forceDialog = false) => {
     const { tabs, showToast } = get();
     const tab = tabs.find((t) => t.id === tabId);
@@ -538,10 +622,11 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   saveSettings: async (next) => {
-    const { showToast } = get();
+    const { showToast, refreshRuntimeMeta } = get();
     try {
       const status = await ipc.saveSettings(next);
       set({ settings: next, companionStatus: status });
+      void refreshRuntimeMeta();
       showToast("설정이 저장되었습니다.");
     } catch (err) {
       showToast(`설정 저장 실패: ${String(err)}`, "error");
@@ -552,5 +637,51 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     const detected = await ipc.detectToolchains();
     set({ detectedToolchains: detected });
     return detected;
+  },
+
+  refreshRuntimeMeta: async () => {
+    const [cacheStats, pchStatus] = await Promise.all([
+      ipc.getBuildCacheStats().catch(() => ({ entryCount: 0, totalBytes: 0 })),
+      ipc.getPchStatus().catch(() => null),
+    ]);
+    set({ cacheStats, pchStatus });
+  },
+
+  clearBuildCache: async () => {
+    const { showToast, refreshRuntimeMeta } = get();
+    try {
+      const stats = await ipc.clearBuildCache();
+      set({ cacheStats: stats });
+      void refreshRuntimeMeta();
+      showToast("빌드 및 PCH 캐시를 초기화했습니다.");
+    } catch (err) {
+      showToast(`캐시 초기화 실패: ${String(err)}`, "error");
+    }
+  },
+
+  saveSnippetFile: async (fileKey, rawJsonc) => {
+    const { showToast } = get();
+    try {
+      const bundle = await ipc.saveSnippetFile(fileKey, rawJsonc);
+      set({ snippets: bundle.snippets, snippetRawFiles: bundle.rawFiles });
+      showToast(`스니펫(${fileKey}) 저장 완료`);
+      return true;
+    } catch (err) {
+      showToast(`스니펫 문법 오류: ${String(err)}`, "error");
+      return false;
+    }
+  },
+
+  importSnippetFile: async (targetKey) => {
+    const { showToast } = get();
+    const path = await ipc.pickSnippetOpenPath();
+    if (!path) return;
+    try {
+      const bundle = await ipc.importSnippetFile(path, targetKey);
+      set({ snippets: bundle.snippets, snippetRawFiles: bundle.rawFiles });
+      showToast(`VS Code 스니펫 가져오기 완료 (${targetKey})`);
+    } catch (err) {
+      showToast(`스니펫 가져오기 실패: ${String(err)}`, "error");
+    }
   },
 }));

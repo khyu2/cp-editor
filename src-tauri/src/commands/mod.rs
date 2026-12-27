@@ -1,14 +1,18 @@
+use crate::clipboard::{prepare_submission_code, SubmitCopyOptions};
 use crate::companion::validate_port;
+use crate::compiler::CompileOptions;
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AppSettings, CompanionStatus, DetectedToolchains, HotExitSession, LoadedSourceFile,
-    RunRequest, SidecarData,
+    AppSettings, BuildCacheStats, CompanionStatus, DetectedToolchains, HotExitSession, Language,
+    LoadedSourceFile, OutputChunk, OutputStreamKind, PchStatusInfo, RunRequest, SidecarData,
+    SnippetBundle, SubmissionCopyResult,
 };
 use crate::state::AppState;
 use crate::toolchain::detect::detect_toolchains;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 
 #[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> AppResult<AppSettings> {
@@ -97,10 +101,16 @@ pub async fn start_run(
 
     let default_ole_bytes = settings.ole_limit_kb.saturating_mul(1024).max(64 * 1024);
     let default_concurrency = settings.max_concurrency.max(1);
+    let compile_options = CompileOptions {
+        memory_limit_mb: request.memory_limit_mb,
+        use_cache: settings.binary_cache_enabled,
+        use_pch: settings.cpp_pch_enabled,
+    };
 
     state.runner.start_run(
         request,
         profile,
+        compile_options,
         default_ole_bytes,
         default_concurrency,
         Arc::new(move |event| event.emit_to(&app)),
@@ -159,4 +169,106 @@ pub async fn restart_companion(
         .await;
     let _ = app.emit("companion:status", status.clone());
     Ok(status)
+}
+
+#[tauri::command]
+pub fn copy_submission_code(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    language: Language,
+    code: String,
+) -> AppResult<SubmissionCopyResult> {
+    let settings = state
+        .settings
+        .read()
+        .map_err(|_| AppError::Storage("Settings lock poisoned".into()))?;
+    let opts = SubmitCopyOptions {
+        strip_local_blocks: settings.strip_local_on_copy,
+        java_force_main: settings.java_force_main_on_copy,
+    };
+    let result = prepare_submission_code(language, &code, opts);
+    app.clipboard()
+        .write_text(result.code.clone())
+        .map_err(|e| AppError::Storage(format!("Clipboard write failed: {e}")))?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn read_case_output_chunk(
+    state: State<'_, AppState>,
+    output_ref_id: String,
+    stream: OutputStreamKind,
+    offset_bytes: usize,
+    max_bytes: usize,
+) -> AppResult<OutputChunk> {
+    state
+        .runner
+        .output_store()
+        .read_chunk(&output_ref_id, stream, offset_bytes, max_bytes)
+}
+
+#[tauri::command]
+pub fn save_case_output_file(
+    state: State<'_, AppState>,
+    output_ref_id: String,
+    stream: OutputStreamKind,
+    file_path: String,
+) -> AppResult<()> {
+    let path = PathBuf::from(file_path);
+    state
+        .runner
+        .output_store()
+        .save_to_file(&output_ref_id, stream, &path)
+}
+
+#[tauri::command]
+pub fn get_build_cache_stats(state: State<'_, AppState>) -> BuildCacheStats {
+    state.compiler.cache_stats()
+}
+
+#[tauri::command]
+pub fn clear_build_cache(state: State<'_, AppState>) -> AppResult<BuildCacheStats> {
+    state.compiler.clear_all_caches()?;
+    Ok(state.compiler.cache_stats())
+}
+
+#[tauri::command]
+pub async fn get_pch_status(state: State<'_, AppState>) -> AppResult<PchStatusInfo> {
+    let (profile, enabled) = {
+        let settings = state
+            .settings
+            .read()
+            .map_err(|_| AppError::Storage("Settings lock poisoned".into()))?;
+        let cpp = settings
+            .profiles
+            .get(&Language::Cpp)
+            .cloned()
+            .ok_or_else(|| AppError::Toolchain("C++ profile not configured".into()))?;
+        (cpp, settings.cpp_pch_enabled)
+    };
+    Ok(state.compiler.pch_status(&profile, enabled).await)
+}
+
+#[tauri::command]
+pub fn load_snippets(state: State<'_, AppState>) -> AppResult<SnippetBundle> {
+    state.storage.load_snippets()
+}
+
+#[tauri::command]
+pub fn save_snippet_file(
+    state: State<'_, AppState>,
+    file_key: String,
+    raw_jsonc: String,
+) -> AppResult<SnippetBundle> {
+    state.storage.save_snippet_file(&file_key, &raw_jsonc)
+}
+
+#[tauri::command]
+pub fn import_snippet_file(
+    state: State<'_, AppState>,
+    source_path: String,
+    target_key: String,
+) -> AppResult<SnippetBundle> {
+    let path = PathBuf::from(source_path);
+    state.storage.import_snippet_file(&path, &target_key)
 }

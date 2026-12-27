@@ -65,6 +65,11 @@ pub fn default_settings() -> AppSettings {
         ole_limit_kb: 16384,
         max_concurrency: default_concurrency,
         font_size: 13,
+        vim_mode: false,
+        binary_cache_enabled: true,
+        cpp_pch_enabled: true,
+        strip_local_on_copy: true,
+        java_force_main_on_copy: true,
         profiles: detected.recommended,
         templates: default_templates(),
     }

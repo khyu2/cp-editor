@@ -17,6 +17,14 @@ impl Language {
             Language::Java => "java",
         }
     }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Language::Cpp => "cpp",
+            Language::Python => "python",
+            Language::Java => "java",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +69,7 @@ pub enum Verdict {
     Ac,
     Wa,
     Tle,
+    Mle,
     Re,
     Ole,
     Ce,
@@ -99,6 +108,10 @@ pub struct CompileOutcome {
     pub elapsed_ms: u64,
     pub stderr: String,
     pub diagnostics: Vec<Diagnostic>,
+    #[serde(default)]
+    pub cache_hit: bool,
+    #[serde(default)]
+    pub pch_used: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +126,8 @@ pub struct CaseRunResult {
     pub stderr: PreviewText,
     pub diff: Vec<DiffLine>,
     pub message: Option<String>,
+    #[serde(default)]
+    pub output_ref_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,6 +228,10 @@ pub struct HotExitSession {
     pub tabs: Vec<TabSession>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -223,6 +242,16 @@ pub struct AppSettings {
     pub ole_limit_kb: usize,
     pub max_concurrency: usize,
     pub font_size: u16,
+    #[serde(default)]
+    pub vim_mode: bool,
+    #[serde(default = "default_true")]
+    pub binary_cache_enabled: bool,
+    #[serde(default = "default_true")]
+    pub cpp_pch_enabled: bool,
+    #[serde(default = "default_true")]
+    pub strip_local_on_copy: bool,
+    #[serde(default = "default_true")]
+    pub java_force_main_on_copy: bool,
     pub profiles: HashMap<Language, LanguageProfile>,
     pub templates: HashMap<Language, String>,
 }
@@ -283,4 +312,62 @@ pub struct CompanionStatus {
     pub running: bool,
     pub port: u16,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputStreamKind {
+    Stdout,
+    Stderr,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputChunk {
+    pub text: String,
+    pub offset_bytes: usize,
+    pub next_offset_bytes: usize,
+    pub total_bytes: usize,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PchStatusInfo {
+    pub state: String, // "ready" | "available" | "unsupported" | "disabled"
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildCacheStats {
+    pub entry_count: usize,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubmissionCopyResult {
+    pub code: String,
+    pub stripped_blocks: usize,
+    pub renamed_java_class: Option<String>,
+    pub java_constructor_warning: bool,
+    pub char_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeSnippet {
+    pub name: String,
+    pub prefixes: Vec<String>,
+    pub body: String,
+    pub description: Option<String>,
+    pub scope: Vec<Language>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnippetBundle {
+    pub snippets: Vec<CodeSnippet>,
+    pub raw_files: HashMap<String, String>,
 }

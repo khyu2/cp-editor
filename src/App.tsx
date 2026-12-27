@@ -3,6 +3,10 @@ import { CodeEditor } from "@/features/editor/CodeEditor";
 import { StatusBar } from "@/features/editor/StatusBar";
 import { SettingsDialog } from "@/features/settings/SettingsDialog";
 import { TabBar } from "@/features/tabs/TabBar";
+import {
+  FullOutputDialog,
+  type FullOutputRequest,
+} from "@/features/testcase/FullOutputDialog";
 import { TestCasePanel } from "@/features/testcase/TestCasePanel";
 import { TopToolbar } from "@/features/toolbar/TopToolbar";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
@@ -15,15 +19,22 @@ export function App() {
     settings,
     detectedToolchains,
     companionStatus,
+    snippets,
+    snippetRawFiles,
+    cacheStats,
+    pchStatus,
     tabs,
     activeTabId,
+    selectedCaseIdByTab,
     runStates,
     diffMode,
     toast,
     jumpRequest,
     hydrate,
     setDiffMode,
+    showToast,
     requestJumpToLine,
+    setSelectedCaseId,
     addTab,
     closeTab,
     selectTab,
@@ -31,6 +42,7 @@ export function App() {
     setLanguage,
     setChecker,
     setTimeLimit,
+    setMemoryLimit,
     addTestCase,
     updateTestCase,
     deleteTestCase,
@@ -42,14 +54,22 @@ export function App() {
     onCaseStart,
     onCaseFinish,
     onRunCompleted,
+    copySubmission,
+    toggleVimMode,
     saveTabToFile,
     openFileFromDisk,
     saveSettings,
     refreshDetectedToolchains,
+    refreshRuntimeMeta,
+    clearBuildCache,
+    saveSnippetFile,
+    importSnippetFile,
   } = useEditorStore();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [fullOutputReq, setFullOutputReq] = useState<FullOutputRequest | null>(null);
   const [cursor, setCursor] = useState({ line: 1, col: 1 });
+  const [vimStatus, setVimStatus] = useState<string | null>(null);
   const [splitPercent, setSplitPercent] = useState(56);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
@@ -90,6 +110,8 @@ export function App() {
   );
   const activeRunState = runStates[activeTab.id] ?? EMPTY_RUN_STATE;
   const activeProfile = settings.profiles[activeTab.language];
+  const selectedCaseId =
+    selectedCaseIdByTab[activeTab.id] ?? activeTab.testCases[0]?.id ?? null;
 
   const runningTabs = useMemo(() => {
     const map: Record<string, boolean> = {};
@@ -99,15 +121,37 @@ export function App() {
     return map;
   }, [runStates]);
 
+  const openSettings = useCallback(() => {
+    void refreshRuntimeMeta();
+    setSettingsOpen(true);
+  }, [refreshRuntimeMeta]);
+
   const shortcutActions = useMemo(
     () => ({
       onRunAll: () => void runCases(activeTab.id),
+      onRunSelectedCase: () => {
+        const target = selectedCaseId ?? activeTab.testCases[0]?.id;
+        if (target) void runCases(activeTab.id, [target]);
+      },
       onCancelRun: () => void cancelRun(activeTab.id),
+      onCopySubmission: () => void copySubmission(activeTab.id),
       onSave: () => void saveTabToFile(activeTab.id, false),
       onNewTab: () => addTab(),
       onCloseTab: () => closeTab(activeTab.id),
+      onOpenSettings: openSettings,
     }),
-    [activeTab.id, runCases, cancelRun, saveTabToFile, addTab, closeTab],
+    [
+      activeTab.id,
+      activeTab.testCases,
+      selectedCaseId,
+      runCases,
+      cancelRun,
+      copySubmission,
+      saveTabToFile,
+      addTab,
+      closeTab,
+      openSettings,
+    ],
   );
   useGlobalShortcuts(shortcutActions);
 
@@ -150,16 +194,21 @@ export function App() {
         tab={activeTab}
         running={activeRunState.running}
         defaultTimeLimitMs={settings.defaultTimeLimitMs}
+        defaultMemoryLimitMb={settings.defaultMemoryLimitMb}
         companionStatus={companionStatus}
         theme={settings.theme}
+        vimMode={settings.vimMode}
         onLanguageChange={(lang) => setLanguage(activeTab.id, lang)}
         onTimeLimitChange={(ms) => setTimeLimit(activeTab.id, ms)}
+        onMemoryLimitChange={(mb) => setMemoryLimit(activeTab.id, mb)}
         onRunAll={() => void runCases(activeTab.id)}
         onCancelRun={() => void cancelRun(activeTab.id)}
+        onCopySubmission={() => void copySubmission(activeTab.id)}
+        onToggleVim={() => void toggleVimMode()}
         onOpenFile={() => void openFileFromDisk()}
         onSaveFile={(withSidecar) => void saveTabToFile(activeTab.id, withSidecar)}
         onToggleTheme={handleToggleTheme}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={openSettings}
       />
 
       <main ref={containerRef} className="flex min-h-0 flex-1 overflow-hidden">
@@ -173,10 +222,13 @@ export function App() {
             language={activeTab.language}
             resolvedTheme={resolvedTheme}
             fontSize={settings.fontSize}
+            vimMode={settings.vimMode}
+            snippets={snippets}
             diagnostics={activeRunState.compileOutcome?.diagnostics ?? []}
             jumpRequest={jumpRequest}
             onChange={(next) => updateCode(activeTab.id, next)}
             onCursorChange={setCursor}
+            onVimStatusChange={setVimStatus}
           />
         </div>
 
@@ -195,7 +247,9 @@ export function App() {
           <TestCasePanel
             tab={activeTab}
             runState={activeRunState}
+            selectedCaseId={selectedCaseId}
             diffMode={diffMode}
+            onSelectCase={(caseId) => setSelectedCaseId(activeTab.id, caseId)}
             onDiffModeChange={setDiffMode}
             onCheckerChange={(checker) => setChecker(activeTab.id, checker)}
             onAddCase={() => addTestCase(activeTab.id)}
@@ -203,6 +257,9 @@ export function App() {
             onDeleteCase={(caseId) => deleteTestCase(activeTab.id, caseId)}
             onRunSingleCase={(caseId) => void runCases(activeTab.id, [caseId])}
             onJumpToLine={requestJumpToLine}
+            onViewFullOutput={(outputRefId, stream, caseNumber) =>
+              setFullOutputReq({ outputRefId, stream, caseNumber })
+            }
           />
         </div>
       </main>
@@ -211,6 +268,7 @@ export function App() {
         tab={activeTab}
         profile={activeProfile}
         cursor={cursor}
+        vimStatus={vimStatus}
         compileOutcome={activeRunState.compileOutcome}
       />
 
@@ -232,9 +290,22 @@ export function App() {
         open={settingsOpen}
         settings={settings}
         detectedToolchains={detectedToolchains}
+        cacheStats={cacheStats}
+        pchStatus={pchStatus}
+        snippets={snippets}
+        snippetRawFiles={snippetRawFiles}
         onClose={() => setSettingsOpen(false)}
         onSave={saveSettings}
         onAutoDetect={refreshDetectedToolchains}
+        onClearCache={clearBuildCache}
+        onSaveSnippetFile={saveSnippetFile}
+        onImportSnippetFile={importSnippetFile}
+      />
+
+      <FullOutputDialog
+        request={fullOutputReq}
+        onClose={() => setFullOutputReq(null)}
+        onToast={showToast}
       />
     </div>
   );
