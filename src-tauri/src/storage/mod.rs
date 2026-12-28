@@ -197,6 +197,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::types::{ProblemStatementCache, TabAiSession};
     use crate::models::{CheckerMode, TabSession, TestCaseInput};
     use tempfile::tempdir;
 
@@ -221,6 +222,18 @@ mod tests {
                     input: "1 2".into(),
                     expected: "3".into(),
                 }],
+                problem_statement: Some(ProblemStatementCache {
+                    text: "A+B를 출력하시오.".into(),
+                    source: "manual".into(),
+                    status: "ready".into(),
+                    source_url: None,
+                    updated_at: 1234,
+                }),
+                ai_session: TabAiSession {
+                    messages: vec![],
+                    hint_level: 1,
+                    solution_unlocked: false,
+                },
             }],
         };
 
@@ -245,6 +258,13 @@ mod tests {
                 input: "5\n".into(),
                 expected: "2.5\n".into(),
             }],
+            problem_statement: Some(ProblemStatementCache {
+                text: "문제 본문 캐시".into(),
+                source: "fetched".into(),
+                status: "ready".into(),
+                source_url: Some("https://www.acmicpc.net/problem/1000".into()),
+                updated_at: 42,
+            }),
         };
 
         storage
@@ -254,5 +274,37 @@ mod tests {
         assert_eq!(loaded.language, Language::Python);
         assert_eq!(loaded.code, "print(2.5)\n");
         assert_eq!(loaded.sidecar.unwrap(), sidecar);
+    }
+
+    #[test]
+    fn legacy_sidecar_and_session_deserialize_with_defaults() {
+        let legacy_sidecar = r#"{
+            "version": 1,
+            "language": "cpp",
+            "problem": null,
+            "checker": { "type": "tokenIgnoreWhitespace" },
+            "testCases": []
+        }"#;
+        let parsed: SidecarData = serde_json::from_str(legacy_sidecar).unwrap();
+        assert!(parsed.problem_statement.is_none());
+
+        let legacy_session = r#"{
+            "activeTabId": "t1",
+            "tabs": [{
+                "id": "t1",
+                "title": "scratch.cpp",
+                "language": "cpp",
+                "code": "",
+                "filePath": null,
+                "dirty": false,
+                "problem": null,
+                "checker": { "type": "tokenIgnoreWhitespace" },
+                "testCases": []
+            }]
+        }"#;
+        let session: HotExitSession = serde_json::from_str(legacy_session).unwrap();
+        assert_eq!(session.tabs.len(), 1);
+        assert!(session.tabs[0].problem_statement.is_none());
+        assert_eq!(session.tabs[0].ai_session.hint_level, 0);
     }
 }

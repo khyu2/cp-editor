@@ -1,3 +1,4 @@
+use crate::ai::AiService;
 use crate::companion::CompanionServer;
 use crate::compiler::CompilerService;
 use crate::lsp::LspService;
@@ -13,5 +14,6 @@ pub struct AppState {
     pub compiler: CompilerService,
     pub runner: RunManager,
     pub lsp: LspService,
+    pub ai: AiService,
     pub companion: AsyncMutex<CompanionServer>,
 }

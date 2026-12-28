@@ -1,13 +1,29 @@
 import { create } from "zustand";
-import { applyLspTextEditsToString } from "@/features/editor/lsp/lspAdapters";
-import { FALLBACK_SETTINGS, ipc } from "@/lib/ipc";
+import { applyLspTextEditsToString, mergeTabDiagnostics } from "@/features/editor/lsp/lspAdapters";
 import {
+  DEFAULT_AI_SETTINGS,
+  FALLBACK_AI_SNAPSHOT,
+  FALLBACK_SETTINGS,
+  ipc,
+} from "@/lib/ipc";
+import {
+  createEmptyAiSession,
   createScratchTab,
   createTestCase,
   generateId,
   mergeCompanionProblem,
+  normalizeTabSession,
 } from "@/lib/tabHelpers";
 import type {
+  AiActionKind,
+  AiCaseContext,
+  AiChatMessage,
+  AiChunkEvent,
+  AiDetectionSnapshot,
+  AiDoneEvent,
+  AiErrorEvent,
+  AiProviderId,
+  AiSelectedRange,
   AppSettings,
   BuildCacheStats,
   CaseRunResult,
@@ -31,6 +47,33 @@ import type {
   TabSession,
   TestCaseInput,
 } from "@/types/ipc";
+
+export type RightPaneTab = "testcases" | "ai";
+
+export interface TabAiStreamState {
+  requestId: string;
+  assistantMessageId: string;
+  active: boolean;
+}
+
+const MAX_PERSISTED_AI_MESSAGES = 40;
+
+function defaultUserPromptForAction(action: AiActionKind, hintLevel: number): string {
+  switch (action) {
+    case "explain_syntax_error":
+      return "현재 코드의 문법/컴파일 오류 원인과 수정 방향을 설명해 주세요.";
+    case "problem_hint":
+      return `문제 풀이 ${hintLevel}단계 힌트를 주세요.`;
+    case "debug_failure":
+      return "실패한 테스트케이스(WA/TLE/RE)의 원인을 분석하고 반례나 점검 포인트를 알려주세요.";
+    case "review_code":
+      return "현재 코드의 시간·공간 복잡도와 엣지 케이스, 개선점을 리뷰해 주세요.";
+    case "reveal_solution":
+      return "정답 예시 코드와 핵심 풀이를 설명해 주세요.";
+    case "free_chat":
+      return "";
+  }
+}
 
 export interface TabRunState {
   running: boolean;
@@ -71,12 +114,20 @@ interface EditorStoreState {
   selectedCaseIdByTab: Record<string, string>;
   runStates: Record<string, TabRunState>;
   diffMode: DiffViewMode;
+  rightPaneTab: RightPaneTab;
+  aiStatus: AiDetectionSnapshot;
+  aiStreamingByTab: Record<string, TabAiStreamState>;
+  aiStatementFetchingByTab: Record<string, boolean>;
+  editorSelectionByTab: Record<string, AiSelectedRange | null>;
+  lastAutoExplainedKeyByTab: Record<string, string>;
   toast: ToastState | null;
   jumpRequest: { line: number; nonce: number } | null;
   formatRequest: { tabId: string; nonce: number } | null;
 
   hydrate: () => Promise<void>;
   setDiffMode: (mode: DiffViewMode) => void;
+  setRightPaneTab: (tab: RightPaneTab) => void;
+  setEditorSelection: (tabId: string, selection: AiSelectedRange | null) => void;
   showToast: (message: string, tone?: "info" | "error") => void;
   clearToast: () => void;
   requestJumpToLine: (line: number) => void;
@@ -93,6 +144,7 @@ interface EditorStoreState {
   setMemoryLimit: (tabId: string, memoryLimitMb: number) => void;
 
   addTestCase: (tabId: string) => void;
+  addTestCaseWithContent: (tabId: string, input: string, expected: string) => void;
   updateTestCase: (
     tabId: string,
     caseId: string,
@@ -126,6 +178,31 @@ interface EditorStoreState {
   clearBuildCache: () => Promise<void>;
   saveSnippetFile: (fileKey: string, rawJsonc: string) => Promise<boolean>;
   importSnippetFile: (targetKey: string) => Promise<void>;
+
+  onAiStatus: (snapshot: AiDetectionSnapshot) => void;
+  refreshAiProviders: () => Promise<AiDetectionSnapshot>;
+  refreshAiModels: (providerId: AiProviderId) => Promise<AiDetectionSnapshot>;
+  selectAiModel: (providerId: AiProviderId, modelId: string) => Promise<void>;
+  launchAiCliLogin: (providerId: AiProviderId) => Promise<void>;
+  setAiApiKey: (providerId: AiProviderId, apiKey: string) => Promise<void>;
+  deleteAiApiKey: (providerId: AiProviderId) => Promise<void>;
+  fetchProblemStatement: (tabId: string, urlOverride?: string) => Promise<void>;
+  updateProblemStatement: (tabId: string, text: string) => void;
+  sendAiAction: (
+    tabId: string,
+    options: {
+      action: AiActionKind;
+      userMessage?: string;
+      focusCaseId?: string | null;
+      hintLevel?: number;
+      openPanel?: boolean;
+    },
+  ) => Promise<void>;
+  cancelAiRequest: (tabId: string) => Promise<void>;
+  clearAiSession: (tabId: string) => void;
+  onAiChunk: (event: AiChunkEvent) => void;
+  onAiDone: (event: AiDoneEvent) => void;
+  onAiError: (event: AiErrorEvent) => void;
 }
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -166,6 +243,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   selectedCaseIdByTab: {},
   runStates: {},
   diffMode: "side-by-side",
+  rightPaneTab: "testcases",
+  aiStatus: FALLBACK_AI_SNAPSHOT,
+  aiStreamingByTab: {},
+  aiStatementFetchingByTab: {},
+  editorSelectionByTab: {},
+  lastAutoExplainedKeyByTab: {},
   toast: null,
   jumpRequest: null,
   formatRequest: null,
@@ -180,6 +263,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       cacheStats,
       pchStatus,
       lspStatus,
+      aiStatus,
     ] = await Promise.all([
       ipc.getSettings().catch(() => FALLBACK_SETTINGS),
       ipc.loadSession().catch(() => ({ activeTabId: null, tabs: [] })),
@@ -196,16 +280,23 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         progressPercent: null,
         detail: "Waiting for C++ tab",
       })),
+      ipc.aiGetStatus().catch(() => FALLBACK_AI_SNAPSHOT),
     ]);
 
     const normalizedSettings: AppSettings = {
       ...FALLBACK_SETTINGS,
       ...settings,
+      ai: {
+        ...DEFAULT_AI_SETTINGS,
+        ...(settings.ai ?? {}),
+        preferredModels: settings.ai?.preferredModels ?? {},
+        customCliPaths: settings.ai?.customCliPaths ?? {},
+      },
     };
 
     const restoredTabs =
       session.tabs.length > 0
-        ? session.tabs
+        ? session.tabs.map(normalizeTabSession)
         : [createScratchTab("cpp", normalizedSettings.templates, 0)];
 
     const activeId =
@@ -223,12 +314,20 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       cacheStats,
       pchStatus,
       lspStatus,
+      aiStatus,
       tabs: restoredTabs,
       activeTabId: activeId,
     });
   },
 
   setDiffMode: (mode) => set({ diffMode: mode }),
+
+  setRightPaneTab: (tab) => set({ rightPaneTab: tab }),
+
+  setEditorSelection: (tabId, selection) =>
+    set((state) => ({
+      editorSelectionByTab: { ...state.editorSelectionByTab, [tabId]: selection },
+    })),
 
   showToast: (message, tone = "info") => {
     const id = ++toastCounter;
@@ -265,9 +364,21 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   closeTab: (tabId) => {
-    const { tabs, activeTabId, settings, runStates, liveDiagnosticsByTab, compileDiagnosticsStaleByTab } = get();
+    const {
+      tabs,
+      activeTabId,
+      settings,
+      runStates,
+      liveDiagnosticsByTab,
+      compileDiagnosticsStaleByTab,
+      aiStreamingByTab,
+      aiStatementFetchingByTab,
+      editorSelectionByTab,
+      lastAutoExplainedKeyByTab,
+    } = get();
     void ipc.cancelRun(tabId);
     void ipc.lspCloseDocument(tabId);
+    void ipc.aiCancelRequest(tabId);
 
     const idx = tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
@@ -279,6 +390,14 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     delete nextLiveDiags[tabId];
     const nextStale = { ...compileDiagnosticsStaleByTab };
     delete nextStale[tabId];
+    const nextAiStreaming = { ...aiStreamingByTab };
+    delete nextAiStreaming[tabId];
+    const nextAiFetching = { ...aiStatementFetchingByTab };
+    delete nextAiFetching[tabId];
+    const nextSelections = { ...editorSelectionByTab };
+    delete nextSelections[tabId];
+    const nextAutoKeys = { ...lastAutoExplainedKeyByTab };
+    delete nextAutoKeys[tabId];
 
     if (remaining.length === 0) {
       const fresh = createScratchTab("cpp", settings.templates, 0);
@@ -288,6 +407,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         runStates: nextRunStates,
         liveDiagnosticsByTab: nextLiveDiags,
         compileDiagnosticsStaleByTab: nextStale,
+        aiStreamingByTab: nextAiStreaming,
+        aiStatementFetchingByTab: nextAiFetching,
+        editorSelectionByTab: nextSelections,
+        lastAutoExplainedKeyByTab: nextAutoKeys,
       });
       scheduleSessionSave(get);
       return;
@@ -304,6 +427,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       runStates: nextRunStates,
       liveDiagnosticsByTab: nextLiveDiags,
       compileDiagnosticsStaleByTab: nextStale,
+      aiStreamingByTab: nextAiStreaming,
+      aiStatementFetchingByTab: nextAiFetching,
+      editorSelectionByTab: nextSelections,
+      lastAutoExplainedKeyByTab: nextAutoKeys,
     });
     scheduleSessionSave(get);
   },
@@ -410,6 +537,20 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     scheduleSessionSave(get);
   },
 
+  addTestCaseWithContent: (tabId, input, expected) => {
+    const nextCase = createTestCase(input, expected);
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId
+          ? { ...t, testCases: [...t.testCases, nextCase] }
+          : t,
+      ),
+      selectedCaseIdByTab: { ...state.selectedCaseIdByTab, [tabId]: nextCase.id },
+    }));
+    scheduleSessionSave(get);
+    get().showToast("반례 테스트케이스를 추가했습니다.");
+  },
+
   updateTestCase: (tabId, caseId, patch) => {
     set((state) => ({
       tabs: state.tabs.map((t) =>
@@ -453,6 +594,9 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       showToast(`기존 탭으로 이동했습니다: ${payload.name}`);
     } else {
       showToast(`문제 수신: ${payload.name} (예제 ${payload.tests.length}개)`);
+      if (payload.url.trim()) {
+        void get().fetchProblemStatement(merged.activeTabId, payload.url);
+      }
     }
   },
 
@@ -596,6 +740,25 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         },
       };
     });
+
+    if (!event.outcome.success) {
+      const state = get();
+      if (state.settings.ai.autoExplainOnError && state.aiStatus.activeProviderId) {
+        const tab = state.tabs.find((t) => t.id === event.tabId);
+        if (tab) {
+          const sig = `CE::${tab.code}::${event.outcome.stderr}`;
+          if (state.lastAutoExplainedKeyByTab[event.tabId] !== sig) {
+            set((s) => ({
+              lastAutoExplainedKeyByTab: { ...s.lastAutoExplainedKeyByTab, [event.tabId]: sig },
+            }));
+            void get().sendAiAction(event.tabId, {
+              action: "explain_syntax_error",
+              openPanel: true,
+            });
+          }
+        }
+      }
+    }
   },
 
   onCaseStart: (event) => {
@@ -651,6 +814,33 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         },
       };
     });
+
+    if (!event.cancelled) {
+      const state = get();
+      if (state.settings.ai.autoExplainOnError && state.aiStatus.activeProviderId) {
+        const run = state.runStates[event.tabId];
+        const tab = state.tabs.find((t) => t.id === event.tabId);
+        if (run && tab && run.compileOutcome?.success !== false) {
+          const reResult = Object.values(run.caseResults).find((r) => r.verdict === "RE");
+          if (reResult) {
+            const sig = `RE::${tab.code}::${reResult.caseId}::${reResult.stderr.text}`;
+            if (state.lastAutoExplainedKeyByTab[event.tabId] !== sig) {
+              set((s) => ({
+                lastAutoExplainedKeyByTab: {
+                  ...s.lastAutoExplainedKeyByTab,
+                  [event.tabId]: sig,
+                },
+              }));
+              void get().sendAiAction(event.tabId, {
+                action: "debug_failure",
+                focusCaseId: reResult.caseId,
+                openPanel: true,
+              });
+            }
+          }
+        }
+      }
+    }
   },
 
   copySubmission: async (tabId) => {
@@ -707,6 +897,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
           problem: tab.problem,
           checker: tab.checker,
           testCases: tab.testCases,
+          problemStatement: tab.problemStatement ?? null,
         }
       : null;
 
@@ -759,6 +950,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
           loaded.sidecar && loaded.sidecar.testCases.length > 0
             ? loaded.sidecar.testCases
             : [createTestCase("", "")],
+        problemStatement: loaded.sidecar?.problemStatement ?? null,
+        aiSession: createEmptyAiSession(),
       };
       set((state) => ({ tabs: [...state.tabs, newTab], activeTabId: newTab.id }));
       scheduleSessionSave(get);
@@ -831,5 +1024,434 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     } catch (err) {
       showToast(`스니펫 가져오기 실패: ${String(err)}`, "error");
     }
+  },
+
+  onAiStatus: (snapshot) => set({ aiStatus: snapshot }),
+
+  refreshAiProviders: async () => {
+    const snapshot = await ipc.aiDetectProviders();
+    set({ aiStatus: snapshot });
+    return snapshot;
+  },
+
+  refreshAiModels: async (providerId) => {
+    const snapshot = await ipc.aiRefreshModels(providerId);
+    set({ aiStatus: snapshot });
+    return snapshot;
+  },
+
+  selectAiModel: async (providerId, modelId) => {
+    const { settings, aiStatus, showToast } = get();
+    const cleaned = modelId.trim() || "default";
+    const nextPreferred = { ...settings.ai.preferredModels, [providerId]: cleaned };
+    const nextSettings: AppSettings = {
+      ...settings,
+      ai: {
+        ...settings.ai,
+        preferredModels: nextPreferred,
+        selectedModel:
+          settings.ai.selectionMode === "manual" &&
+          settings.ai.selectedProviderId === providerId
+            ? cleaned
+            : settings.ai.selectedModel,
+      },
+    };
+
+    const providerInfo = aiStatus.providers.find((p) => p.id === providerId);
+    const label =
+      providerInfo?.modelOptions?.find((m) => m.id === cleaned)?.label ?? cleaned;
+
+    set({
+      settings: nextSettings,
+      aiStatus:
+        aiStatus.activeProviderId === providerId
+          ? { ...aiStatus, activeModel: cleaned }
+          : aiStatus,
+    });
+
+    try {
+      const status = await ipc.saveSettings(nextSettings);
+      set({ companionStatus: status });
+      showToast(`AI 모델 변경: ${label}`);
+    } catch (err) {
+      showToast(`모델 저장 실패: ${String(err)}`, "error");
+    }
+  },
+
+  launchAiCliLogin: async (providerId) => {
+    const { showToast } = get();
+    try {
+      await ipc.aiLaunchCliLogin(providerId);
+      showToast("로그인 터미널을 열었습니다. 완료 후 '다시 탐색'을 눌러주세요.");
+    } catch (err) {
+      showToast(String(err), "error");
+    }
+  },
+
+  setAiApiKey: async (providerId, apiKey) => {
+    const { showToast } = get();
+    try {
+      const snapshot = await ipc.aiSetApiKey(providerId, apiKey);
+      set({ aiStatus: snapshot });
+      showToast("API 키를 OS 자격증명 저장소에 안전하게 저장했습니다.");
+    } catch (err) {
+      showToast(String(err), "error");
+    }
+  },
+
+  deleteAiApiKey: async (providerId) => {
+    const { showToast } = get();
+    try {
+      const snapshot = await ipc.aiDeleteApiKey(providerId);
+      set({ aiStatus: snapshot });
+      showToast("저장된 API 키를 삭제했습니다.");
+    } catch (err) {
+      showToast(String(err), "error");
+    }
+  },
+
+  fetchProblemStatement: async (tabId, urlOverride) => {
+    const tab = get().tabs.find((t) => t.id === tabId);
+    const targetUrl = (urlOverride ?? tab?.problem?.url ?? "").trim();
+    if (!targetUrl) {
+      get().showToast("연결된 문제 URL이 없습니다. 지문을 직접 붙여넣어 주세요.", "error");
+      return;
+    }
+
+    set((s) => ({
+      aiStatementFetchingByTab: { ...s.aiStatementFetchingByTab, [tabId]: true },
+    }));
+
+    try {
+      const res = await ipc.aiFetchProblemStatement(targetUrl);
+      const now = Date.now();
+      set((state) => ({
+        tabs: state.tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          if (res.status === "ready" && res.text) {
+            return {
+              ...t,
+              problemStatement: {
+                text: res.text,
+                source: "fetched",
+                status: "ready",
+                sourceUrl: targetUrl,
+                updatedAt: now,
+              },
+            };
+          }
+          // Preserve existing manual text if any, otherwise mark manual_required.
+          const existingText = t.problemStatement?.text?.trim() ?? "";
+          return {
+            ...t,
+            problemStatement: {
+              text: existingText,
+              source: existingText ? t.problemStatement?.source ?? "manual" : "manual",
+              status: existingText ? "ready" : "manual_required",
+              sourceUrl: targetUrl,
+              updatedAt: now,
+            },
+          };
+        }),
+      }));
+      scheduleSessionSave(get);
+      if (res.status !== "ready" && !urlOverride) {
+        get().showToast(res.message);
+      }
+    } catch (err) {
+      get().showToast(`지문 불러오기 실패: ${String(err)}`, "error");
+    } finally {
+      set((s) => ({
+        aiStatementFetchingByTab: { ...s.aiStatementFetchingByTab, [tabId]: false },
+      }));
+    }
+  },
+
+  updateProblemStatement: (tabId, text) => {
+    const trimmed = text.trim();
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId
+          ? {
+              ...t,
+              problemStatement: {
+                text,
+                source: "manual",
+                status: trimmed.length > 0 ? "ready" : "empty",
+                sourceUrl: t.problem?.url ?? t.problemStatement?.sourceUrl ?? null,
+                updatedAt: Date.now(),
+              },
+            }
+          : t,
+      ),
+    }));
+    scheduleSessionSave(get);
+  },
+
+  sendAiAction: async (tabId, options) => {
+    const state = get();
+    const tab = state.tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+
+    if (options.openPanel) {
+      set({ rightPaneTab: "ai" });
+    }
+
+    const session = tab.aiSession ?? createEmptyAiSession();
+    const requestedHintLevel =
+      options.action === "problem_hint"
+        ? Math.max(1, Math.min(3, options.hintLevel ?? Math.min(3, session.hintLevel + 1)))
+        : session.hintLevel;
+    const nextSolutionUnlocked =
+      session.solutionUnlocked || options.action === "reveal_solution";
+
+    const userText =
+      options.userMessage?.trim() ||
+      defaultUserPromptForAction(options.action, requestedHintLevel);
+    if (!userText) return;
+
+    const requestId = generateId("ai");
+    const now = Date.now();
+    const userMsg: AiChatMessage = {
+      id: generateId("msg"),
+      role: "user",
+      action: options.action,
+      content: userText,
+      hintLevel: options.action === "problem_hint" ? requestedHintLevel : null,
+      providerLabel: null,
+      createdAt: now,
+    };
+    const assistantMsgId = generateId("msg");
+    const assistantMsg: AiChatMessage = {
+      id: assistantMsgId,
+      role: "assistant",
+      action: options.action,
+      content: "",
+      hintLevel: options.action === "problem_hint" ? requestedHintLevel : null,
+      providerLabel: state.aiStatus.activeProviderLabel ?? null,
+      createdAt: now + 1,
+    };
+
+    const runState = state.runStates[tabId] ?? EMPTY_RUN_STATE;
+    const mergedDiagnostics = mergeTabDiagnostics(
+      state.liveDiagnosticsByTab[tabId] ?? [],
+      runState.compileOutcome?.diagnostics ?? [],
+      Boolean(state.compileDiagnosticsStaleByTab[tabId]),
+    );
+
+    const caseContexts: AiCaseContext[] = tab.testCases.map((tc, index) => {
+      const res = runState.caseResults[tc.id];
+      return {
+        index,
+        caseId: tc.id,
+        input: tc.input,
+        expected: tc.expected,
+        verdict: res?.verdict ?? null,
+        timeMs: res?.timeMs ?? null,
+        memoryKb: res?.memoryKb ?? null,
+        stdout: res?.stdout.text ?? null,
+        stderr: res?.stderr.text ?? null,
+        message: res?.message ?? null,
+      };
+    });
+
+    const priorHistory = session.messages.slice(-4);
+
+    set((s) => ({
+      tabs: s.tabs.map((t) => {
+        if (t.id !== tabId) return t;
+        const prev = t.aiSession ?? createEmptyAiSession();
+        const combined = [...prev.messages, userMsg, assistantMsg].slice(
+          -MAX_PERSISTED_AI_MESSAGES,
+        );
+        return {
+          ...t,
+          aiSession: {
+            messages: combined,
+            hintLevel: Math.max(prev.hintLevel, requestedHintLevel),
+            solutionUnlocked: nextSolutionUnlocked,
+          },
+        };
+      }),
+      aiStreamingByTab: {
+        ...s.aiStreamingByTab,
+        [tabId]: {
+          requestId,
+          assistantMessageId: assistantMsgId,
+          active: true,
+        },
+      },
+    }));
+    scheduleSessionSave(get);
+
+    try {
+      await ipc.aiSendMessage({
+        requestId,
+        tabId,
+        action: options.action,
+        userMessage: userText,
+        language: tab.language,
+        code: tab.code,
+        selection: state.editorSelectionByTab[tabId] ?? null,
+        problem: tab.problem,
+        problemStatement: tab.problemStatement?.text ?? null,
+        diagnostics: mergedDiagnostics,
+        compileStderr: runState.compileOutcome?.success === false ? runState.compileOutcome.stderr : null,
+        cases: caseContexts,
+        focusCaseId: options.focusCaseId ?? null,
+        hintLevel: requestedHintLevel,
+        solutionUnlocked: nextSolutionUnlocked,
+        history: priorHistory,
+      });
+    } catch (err) {
+      const errText = String(err);
+      set((s) => ({
+        tabs: s.tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          const prev = t.aiSession ?? createEmptyAiSession();
+          return {
+            ...t,
+            aiSession: {
+              ...prev,
+              messages: prev.messages.map((m) =>
+                m.id === assistantMsgId ? { ...m, content: `⚠️ ${errText}` } : m,
+              ),
+            },
+          };
+        }),
+        aiStreamingByTab: {
+          ...s.aiStreamingByTab,
+          [tabId]: { requestId, assistantMessageId: assistantMsgId, active: false },
+        },
+      }));
+      get().showToast(errText, "error");
+    }
+  },
+
+  cancelAiRequest: async (tabId) => {
+    await ipc.aiCancelRequest(tabId);
+    set((s) => {
+      const cur = s.aiStreamingByTab[tabId];
+      if (!cur) return s;
+      return {
+        aiStreamingByTab: {
+          ...s.aiStreamingByTab,
+          [tabId]: { ...cur, active: false },
+        },
+      };
+    });
+  },
+
+  clearAiSession: (tabId) => {
+    void ipc.aiCancelRequest(tabId);
+    set((s) => {
+      const nextStream = { ...s.aiStreamingByTab };
+      delete nextStream[tabId];
+      const nextAuto = { ...s.lastAutoExplainedKeyByTab };
+      delete nextAuto[tabId];
+      return {
+        tabs: s.tabs.map((t) =>
+          t.id === tabId ? { ...t, aiSession: createEmptyAiSession() } : t,
+        ),
+        aiStreamingByTab: nextStream,
+        lastAutoExplainedKeyByTab: nextAuto,
+      };
+    });
+    scheduleSessionSave(get);
+  },
+
+  onAiChunk: (event) => {
+    set((state) => {
+      const stream = state.aiStreamingByTab[event.tabId];
+      if (!stream || stream.requestId !== event.requestId) return state;
+      return {
+        tabs: state.tabs.map((t) => {
+          if (t.id !== event.tabId) return t;
+          const prev = t.aiSession ?? createEmptyAiSession();
+          return {
+            ...t,
+            aiSession: {
+              ...prev,
+              messages: prev.messages.map((m) =>
+                m.id === stream.assistantMessageId
+                  ? { ...m, content: m.content + event.delta }
+                  : m,
+              ),
+            },
+          };
+        }),
+      };
+    });
+  },
+
+  onAiDone: (event) => {
+    set((state) => {
+      const stream = state.aiStreamingByTab[event.tabId];
+      if (!stream || stream.requestId !== event.requestId) return state;
+      return {
+        tabs: state.tabs.map((t) => {
+          if (t.id !== event.tabId) return t;
+          const prev = t.aiSession ?? createEmptyAiSession();
+          return {
+            ...t,
+            aiSession: {
+              ...prev,
+              messages: prev.messages.map((m) =>
+                m.id === stream.assistantMessageId
+                  ? {
+                      ...m,
+                      providerLabel: `${event.providerLabel}${
+                        event.model && event.model !== "default" ? ` · ${event.model}` : ""
+                      }`,
+                      content: m.content.trim().length > 0 ? m.content : "(응답이 비어 있습니다.)",
+                    }
+                  : m,
+              ),
+            },
+          };
+        }),
+        aiStreamingByTab: {
+          ...state.aiStreamingByTab,
+          [event.tabId]: { ...stream, active: false },
+        },
+      };
+    });
+    scheduleSessionSave(get);
+  },
+
+  onAiError: (event) => {
+    set((state) => {
+      const stream = state.aiStreamingByTab[event.tabId];
+      if (!stream || stream.requestId !== event.requestId) return state;
+      return {
+        tabs: state.tabs.map((t) => {
+          if (t.id !== event.tabId) return t;
+          const prev = t.aiSession ?? createEmptyAiSession();
+          return {
+            ...t,
+            aiSession: {
+              ...prev,
+              messages: prev.messages.map((m) =>
+                m.id === stream.assistantMessageId
+                  ? {
+                      ...m,
+                      content:
+                        m.content.trim().length > 0
+                          ? `${m.content}\n\n⚠️ ${event.message}`
+                          : `⚠️ ${event.message}`,
+                    }
+                  : m,
+              ),
+            },
+          };
+        }),
+        aiStreamingByTab: {
+          ...state.aiStreamingByTab,
+          [event.tabId]: { ...stream, active: false },
+        },
+      };
+    });
+    scheduleSessionSave(get);
+    get().showToast(event.message, "error");
   },
 }));

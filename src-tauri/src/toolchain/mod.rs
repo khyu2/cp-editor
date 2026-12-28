@@ -1,6 +1,7 @@
 pub mod detect;
 pub mod diagnostics;
 
+use crate::ai::types::AiSettings;
 use crate::models::{AppSettings, Language, ThemeMode};
 use std::collections::HashMap;
 
@@ -76,5 +77,6 @@ pub fn default_settings() -> AppSettings {
         java_force_main_on_copy: true,
         profiles: detected.recommended,
         templates: default_templates(),
+        ai: AiSettings::default(),
     }
 }

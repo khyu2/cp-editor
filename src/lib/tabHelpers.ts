@@ -1,9 +1,32 @@
 import type {
   CompanionProblemPayload,
   Language,
+  TabAiSession,
   TabSession,
   TestCaseInput,
 } from "@/types/ipc";
+
+export function createEmptyAiSession(): TabAiSession {
+  return {
+    messages: [],
+    hintLevel: 0,
+    solutionUnlocked: false,
+  };
+}
+
+export function normalizeTabSession(tab: TabSession): TabSession {
+  return {
+    ...tab,
+    problemStatement: tab.problemStatement ?? null,
+    aiSession: tab.aiSession
+      ? {
+          messages: tab.aiSession.messages ?? [],
+          hintLevel: tab.aiSession.hintLevel ?? 0,
+          solutionUnlocked: Boolean(tab.aiSession.solutionUnlocked),
+        }
+      : createEmptyAiSession(),
+  };
+}
 
 export function generateId(prefix: string): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -36,6 +59,8 @@ export function createScratchTab(
     problem: null,
     checker: { type: "tokenIgnoreWhitespace" },
     testCases: [createTestCase("", "")],
+    problemStatement: null,
+    aiSession: createEmptyAiSession(),
   };
 }
 
@@ -93,6 +118,8 @@ export function mergeCompanionProblem(
     },
     checker: { type: "tokenIgnoreWhitespace" },
     testCases,
+    problemStatement: null,
+    aiSession: createEmptyAiSession(),
   };
 
   return {

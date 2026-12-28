@@ -1,3 +1,6 @@
+use crate::ai::types::{
+    AiChatRequest, AiDetectionSnapshot, AiProviderId, ProblemStatementFetchResult,
+};
 use crate::clipboard::{prepare_submission_code, SubmitCopyOptions};
 use crate::companion::validate_port;
 use crate::compiler::CompileOptions;
@@ -51,6 +54,12 @@ pub async fn save_settings(
     let settings_for_lsp = settings.clone();
     tokio::spawn(async move {
         lsp_clone.on_settings_changed(settings_for_lsp).await;
+    });
+
+    let ai_clone = state.ai.clone();
+    let ai_settings = settings.ai.clone();
+    tokio::spawn(async move {
+        let _ = ai_clone.detect_providers(&ai_settings).await;
     });
 
     let mut companion = state.companion.lock().await;
@@ -392,4 +401,76 @@ pub async fn lsp_install_clangd(state: State<'_, AppState>) -> AppResult<LspStat
 pub async fn lsp_uninstall_clangd(state: State<'_, AppState>) -> AppResult<LspStatusInfo> {
     let settings = read_settings(&state)?;
     state.lsp.uninstall_managed_clangd(settings).await
+}
+
+#[tauri::command]
+pub async fn ai_get_status(state: State<'_, AppState>) -> AppResult<AiDetectionSnapshot> {
+    let settings = read_settings(&state)?;
+    Ok(state.ai.get_or_detect_providers(&settings.ai).await)
+}
+
+#[tauri::command]
+pub async fn ai_detect_providers(state: State<'_, AppState>) -> AppResult<AiDetectionSnapshot> {
+    let settings = read_settings(&state)?;
+    Ok(state.ai.detect_providers(&settings.ai).await)
+}
+
+#[tauri::command]
+pub async fn ai_refresh_models(
+    state: State<'_, AppState>,
+    provider_id: AiProviderId,
+) -> AppResult<AiDetectionSnapshot> {
+    let settings = read_settings(&state)?;
+    Ok(state.ai.refresh_models(provider_id, &settings.ai).await)
+}
+
+#[tauri::command]
+pub fn ai_launch_cli_login(state: State<'_, AppState>, provider_id: AiProviderId) -> AppResult<()> {
+    let settings = read_settings(&state)?;
+    state.ai.launch_cli_login(provider_id, &settings.ai)
+}
+
+#[tauri::command]
+pub async fn ai_set_api_key(
+    state: State<'_, AppState>,
+    provider_id: AiProviderId,
+    api_key: String,
+) -> AppResult<AiDetectionSnapshot> {
+    let settings = read_settings(&state)?;
+    state
+        .ai
+        .set_api_key(provider_id, &api_key, &settings.ai)
+        .await
+}
+
+#[tauri::command]
+pub async fn ai_delete_api_key(
+    state: State<'_, AppState>,
+    provider_id: AiProviderId,
+) -> AppResult<AiDetectionSnapshot> {
+    let settings = read_settings(&state)?;
+    state.ai.delete_api_key(provider_id, &settings.ai).await
+}
+
+#[tauri::command]
+pub async fn ai_fetch_problem_statement(
+    state: State<'_, AppState>,
+    url: String,
+) -> AppResult<ProblemStatementFetchResult> {
+    Ok(state.ai.fetch_problem_statement(&url).await)
+}
+
+#[tauri::command]
+pub async fn ai_send_message(
+    state: State<'_, AppState>,
+    request: AiChatRequest,
+) -> AppResult<()> {
+    let settings = read_settings(&state)?;
+    state.ai.send_message(request, settings.ai).await
+}
+
+#[tauri::command]
+pub async fn ai_cancel_request(state: State<'_, AppState>, tab_id: String) -> AppResult<()> {
+    state.ai.cancel_request(&tab_id).await;
+    Ok(())
 }

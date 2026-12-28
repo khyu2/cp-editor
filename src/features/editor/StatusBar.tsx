@@ -1,5 +1,6 @@
 import { formatShortcut } from "@/lib/platform";
 import type {
+  AiDetectionSnapshot,
   CompileOutcome,
   LanguageProfile,
   LspStatusInfo,
@@ -13,7 +14,9 @@ interface StatusBarProps {
   vimStatus: string | null;
   compileOutcome: CompileOutcome | null;
   lspStatus: LspStatusInfo;
+  aiStatus: AiDetectionSnapshot;
   onOpenLspSettings: () => void;
+  onOpenAiSettings: () => void;
 }
 
 function renderLspLabel(lspStatus: LspStatusInfo): { dotClass: string; text: string } {
@@ -36,6 +39,29 @@ function renderLspLabel(lspStatus: LspStatusInfo): { dotClass: string; text: str
   }
 }
 
+function compactAiLabel(aiStatus: AiDetectionSnapshot): string {
+  switch (aiStatus.activeProviderId) {
+    case "agy_cli":
+      return "AI: agy";
+    case "claude_cli":
+      return "AI: Claude";
+    case "codex_cli":
+      return "AI: Codex";
+    case "ollama":
+      return "AI: Ollama";
+    case "gemini_api":
+      return "AI: Gemini";
+    case "openrouter":
+      return "AI: OpenRouter";
+    case "openai_api":
+      return "AI: OpenAI";
+    case "anthropic_api":
+      return "AI: Anthropic";
+    default:
+      return "AI: 미연결";
+  }
+}
+
 export function StatusBar({
   tab,
   profile,
@@ -43,12 +69,14 @@ export function StatusBar({
   vimStatus,
   compileOutcome,
   lspStatus,
+  aiStatus,
   onOpenLspSettings,
+  onOpenAiSettings,
 }: StatusBarProps) {
   const lspBadge = renderLspLabel(lspStatus);
   const shortcutHint = formatShortcut(
-    "⌘↵ Run · ⌘⇧↵ Case · ⌥⇧F Format · ⌘⇧C Copy · ⌘. Stop",
-    "Ctrl+↵ Run · Ctrl+Shift+↵ Case · Shift+Alt+F Format · Ctrl+Shift+C Copy · Ctrl+. Stop",
+    "⌘↵ Run · ⌘⇧A AI · ⌥⇧F Format · ⌘⇧C Copy · ⌘. Stop",
+    "Ctrl+↵ Run · Ctrl+Shift+A AI · Shift+Alt+F Format · Ctrl+Shift+C Copy · Ctrl+. Stop",
   );
 
   return (
@@ -68,10 +96,10 @@ export function StatusBar({
         </span>
         <span className="hidden shrink-0 text-fg-faint lg:inline">|</span>
         <span
-          className="hidden min-w-0 max-w-[200px] truncate leading-tight lg:inline"
+          className="hidden shrink-0 whitespace-nowrap leading-tight lg:inline"
           title={profile.compilerPath}
         >
-          {profile.compilerPath}
+          {profile.label}
         </span>
         {tab.language === "cpp" && (
           <>
@@ -91,6 +119,28 @@ export function StatusBar({
             </button>
           </>
         )}
+        <span className="shrink-0 text-fg-faint">|</span>
+        <button
+          type="button"
+          onClick={onOpenAiSettings}
+          title={
+            aiStatus.activeProviderLabel
+              ? `활성 AI: ${aiStatus.activeProviderLabel}${
+                  aiStatus.activeModel && aiStatus.activeModel !== "default"
+                    ? ` (${aiStatus.activeModel})`
+                    : ""
+                }`
+              : "AI 미연결 — 클릭해서 설정"
+          }
+          className="inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-1 text-[11px] leading-none text-fg-muted transition-colors hover:bg-muted hover:text-fg"
+        >
+          <span
+            className={`size-1.5 shrink-0 rounded-full ${
+              aiStatus.activeProviderId ? "bg-ac" : "bg-fg-faint"
+            }`}
+          />
+          <span>{compactAiLabel(aiStatus)}</span>
+        </button>
         {compileOutcome && (
           <>
             <span className="shrink-0 text-fg-faint">|</span>

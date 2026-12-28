@@ -10,6 +10,8 @@ interface ShortcutActions {
   onNewTab: () => void;
   onCloseTab: () => void;
   onOpenSettings: () => void;
+  onToggleAiPane: () => void;
+  onAskAiQuick: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onZoomReset: () => void;
@@ -48,6 +50,12 @@ export function useGlobalShortcuts(actions: ShortcutActions) {
       } else if (e.key === "0") {
         e.preventDefault();
         actions.onZoomReset();
+      } else if (e.shiftKey && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        actions.onToggleAiPane();
+      } else if (e.shiftKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        actions.onAskAiQuick();
       } else if (e.shiftKey && e.key.toLowerCase() === "c") {
         const hasSelection = (window.getSelection()?.toString().length ?? 0) > 0;
         if (!hasSelection) {

@@ -43,7 +43,7 @@ export function TemplatesTab({ templates, onChange }: TemplatesTabProps) {
           className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2.5 text-xs leading-none text-fg-muted hover:bg-muted hover:text-fg"
         >
           <RotateCcw className="size-3 shrink-0" />
-          <span>Reset Default</span>
+          <span>기본값 복원</span>
         </button>
       </div>
 

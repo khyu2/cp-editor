@@ -137,6 +137,8 @@ export interface TabSession {
   problem: ProblemMeta | null;
   checker: CheckerMode;
   testCases: TestCaseInput[];
+  problemStatement?: ProblemStatementCache | null;
+  aiSession?: TabAiSession;
 }
 
 export interface HotExitSession {
@@ -163,6 +165,7 @@ export interface AppSettings {
   javaForceMainOnCopy: boolean;
   profiles: Record<Language, LanguageProfile>;
   templates: Record<Language, string>;
+  ai: AiSettings;
 }
 
 export interface DetectedToolchains {
@@ -195,6 +198,7 @@ export interface SidecarData {
   problem: ProblemMeta | null;
   checker: CheckerMode;
   testCases: TestCaseInput[];
+  problemStatement?: ProblemStatementCache | null;
 }
 
 export interface LoadedSourceFile {
@@ -316,4 +320,164 @@ export interface LspTextEdit {
   endLine: number;
   endCol: number;
   newText: string;
+}
+
+export type AiProviderId =
+  | "agy_cli"
+  | "claude_cli"
+  | "codex_cli"
+  | "ollama"
+  | "gemini_api"
+  | "openrouter"
+  | "openai_api"
+  | "anthropic_api";
+
+export type AiProviderKind = "cli" | "local" | "api";
+export type AiSelectionMode = "auto" | "manual";
+
+export interface AiModelOption {
+  id: string;
+  label: string;
+}
+
+export interface AiSettings {
+  selectionMode: AiSelectionMode;
+  selectedProviderId: AiProviderId | null;
+  selectedModel: string | null;
+  preferredModels: Partial<Record<AiProviderId, string>>;
+  autoExplainOnError: boolean;
+  ollamaBaseUrl: string;
+  customCliPaths: Partial<Record<AiProviderId, string>>;
+}
+
+export type AiProviderStatusKind =
+  | "ready"
+  | "needs_login"
+  | "needs_key"
+  | "no_models"
+  | "not_installed"
+  | "unavailable";
+
+export type AiKeySource = "keychain" | "env";
+
+export interface AiProviderInfo {
+  id: AiProviderId;
+  kind: AiProviderKind;
+  label: string;
+  status: AiProviderStatusKind;
+  detail: string;
+  binaryPath: string | null;
+  availableModels: string[];
+  modelOptions: AiModelOption[];
+  defaultModel: string;
+  keySource: AiKeySource | null;
+  hasStoredKey: boolean;
+  loginCommand: string | null;
+}
+
+export interface AiDetectionSnapshot {
+  providers: AiProviderInfo[];
+  activeProviderId: AiProviderId | null;
+  activeProviderLabel: string | null;
+  activeModel: string | null;
+  selectionMode: AiSelectionMode;
+  keyringAvailable: boolean;
+  checkedAt: number;
+}
+
+export interface ProblemStatementCache {
+  text: string;
+  source: "fetched" | "manual";
+  status: "ready" | "manual_required" | "empty";
+  sourceUrl: string | null;
+  updatedAt: number;
+}
+
+export interface ProblemStatementFetchResult {
+  status: "ready" | "manual_required" | "error";
+  text: string | null;
+  message: string;
+  sourceUrl: string;
+}
+
+export type AiActionKind =
+  | "explain_syntax_error"
+  | "problem_hint"
+  | "debug_failure"
+  | "review_code"
+  | "reveal_solution"
+  | "free_chat";
+
+export interface AiChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  action: AiActionKind;
+  content: string;
+  hintLevel?: number | null;
+  providerLabel?: string | null;
+  createdAt: number;
+}
+
+export interface TabAiSession {
+  messages: AiChatMessage[];
+  hintLevel: number;
+  solutionUnlocked: boolean;
+}
+
+export interface AiSelectedRange {
+  startLine: number;
+  endLine: number;
+  code: string;
+}
+
+export interface AiCaseContext {
+  index: number;
+  caseId: string;
+  input: string;
+  expected: string;
+  verdict?: Verdict | null;
+  timeMs?: number | null;
+  memoryKb?: number | null;
+  stdout?: string | null;
+  stderr?: string | null;
+  message?: string | null;
+}
+
+export interface AiChatRequest {
+  requestId: string;
+  tabId: string;
+  action: AiActionKind;
+  userMessage: string;
+  language: Language;
+  code: string;
+  selection?: AiSelectedRange | null;
+  problem?: ProblemMeta | null;
+  problemStatement?: string | null;
+  diagnostics: Diagnostic[];
+  compileStderr?: string | null;
+  cases: AiCaseContext[];
+  focusCaseId?: string | null;
+  hintLevel: number;
+  solutionUnlocked: boolean;
+  history: AiChatMessage[];
+}
+
+export interface AiChunkEvent {
+  requestId: string;
+  tabId: string;
+  delta: string;
+}
+
+export interface AiDoneEvent {
+  requestId: string;
+  tabId: string;
+  providerId: AiProviderId;
+  providerLabel: string;
+  model: string;
+}
+
+export interface AiErrorEvent {
+  requestId: string;
+  tabId: string;
+  message: string;
 }

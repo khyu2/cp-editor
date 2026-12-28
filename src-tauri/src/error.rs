@@ -17,6 +17,9 @@ pub enum AppError {
 
     #[error("Companion server error: {0}")]
     Companion(String),
+
+    #[error("AI error: {0}")]
+    Ai(String),
 }
 
 impl Serialize for AppError {

@@ -59,7 +59,7 @@ import {
   type LspEditorContext,
 } from "@/features/editor/lsp/lspExtensions";
 import { ipc } from "@/lib/ipc";
-import type { CodeSnippet, Diagnostic, Language } from "@/types/ipc";
+import type { AiSelectedRange, CodeSnippet, Diagnostic, Language } from "@/types/ipc";
 
 interface CodeEditorProps {
   tabId: string;
@@ -77,6 +77,7 @@ interface CodeEditorProps {
   formatRequest: { tabId: string; nonce: number } | null;
   onChange: (nextCode: string) => void;
   onCursorChange: (pos: { line: number; col: number }) => void;
+  onSelectionChange?: (selection: AiSelectedRange | null) => void;
   onVimStatusChange: (mode: string | null) => void;
   onRequestFormat: () => void;
   onToast: (message: string, tone?: "info" | "error") => void;
@@ -156,6 +157,7 @@ export function CodeEditor({
   formatRequest,
   onChange,
   onCursorChange,
+  onSelectionChange,
   onVimStatusChange,
   onRequestFormat,
   onToast,
@@ -174,6 +176,7 @@ export function CodeEditor({
   const completionCompartment = useRef(new Compartment());
   const onChangeRef = useRef(onChange);
   const onCursorRef = useRef(onCursorChange);
+  const onSelectionRef = useRef(onSelectionChange);
   const onVimStatusRef = useRef(onVimStatusChange);
   const onRequestFormatRef = useRef(onRequestFormat);
   const onToastRef = useRef(onToast);
@@ -181,6 +184,7 @@ export function CodeEditor({
 
   onChangeRef.current = onChange;
   onCursorRef.current = onCursorChange;
+  onSelectionRef.current = onSelectionChange;
   onVimStatusRef.current = onVimStatusChange;
   onRequestFormatRef.current = onRequestFormat;
   onToastRef.current = onToast;
@@ -324,9 +328,27 @@ export function CodeEditor({
             scheduleLspSync(currentTabIdRef.current, nextDoc, false);
           }
           if (update.selectionSet || update.docChanged) {
-            const head = update.state.selection.main.head;
+            const mainSel = update.state.selection.main;
+            const head = mainSel.head;
             const line = update.state.doc.lineAt(head);
             onCursorRef.current({ line: line.number, col: head - line.from + 1 });
+
+            if (onSelectionRef.current) {
+              if (mainSel.empty) {
+                onSelectionRef.current(null);
+              } else {
+                const startLine = update.state.doc.lineAt(mainSel.from).number;
+                const endLine = update.state.doc.lineAt(mainSel.to).number;
+                const selectedCode = update.state.doc
+                  .sliceString(mainSel.from, mainSel.to)
+                  .slice(0, 4000);
+                onSelectionRef.current({
+                  startLine,
+                  endLine,
+                  code: selectedCode,
+                });
+              }
+            }
           }
           if (vimEnabledRef.current) {
             onVimStatusRef.current(readVimModeLabel(update.view));

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RightWorkbenchPanel } from "@/features/ai/RightWorkbenchPanel";
 import { CodeEditor } from "@/features/editor/CodeEditor";
 import { mergeTabDiagnostics } from "@/features/editor/lsp/lspAdapters";
 import { StatusBar } from "@/features/editor/StatusBar";
@@ -11,7 +12,6 @@ import {
   FullOutputDialog,
   type FullOutputRequest,
 } from "@/features/testcase/FullOutputDialog";
-import { TestCasePanel } from "@/features/testcase/TestCasePanel";
 import { TopToolbar } from "@/features/toolbar/TopToolbar";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { useThemeSync } from "@/hooks/useThemeSync";
@@ -35,11 +35,18 @@ export function App() {
     selectedCaseIdByTab,
     runStates,
     diffMode,
+    rightPaneTab,
+    aiStatus,
+    aiStreamingByTab,
+    aiStatementFetchingByTab,
+    editorSelectionByTab,
     toast,
     jumpRequest,
     formatRequest,
     hydrate,
     setDiffMode,
+    setRightPaneTab,
+    setEditorSelection,
     showToast,
     requestJumpToLine,
     requestFormatActiveTab,
@@ -53,6 +60,7 @@ export function App() {
     setTimeLimit,
     setMemoryLimit,
     addTestCase,
+    addTestCaseWithContent,
     updateTestCase,
     deleteTestCase,
     applyCompanionProblem,
@@ -78,6 +86,21 @@ export function App() {
     clearBuildCache,
     saveSnippetFile,
     importSnippetFile,
+    onAiStatus,
+    refreshAiProviders,
+    refreshAiModels,
+    selectAiModel,
+    launchAiCliLogin,
+    setAiApiKey,
+    deleteAiApiKey,
+    fetchProblemStatement,
+    updateProblemStatement,
+    sendAiAction,
+    cancelAiRequest,
+    clearAiSession,
+    onAiChunk,
+    onAiDone,
+    onAiError,
   } = useEditorStore();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -107,6 +130,10 @@ export function App() {
         onCompanionStatus: setCompanionStatus,
         onLspStatus,
         onLspDiagnostics,
+        onAiStatus,
+        onAiChunk,
+        onAiDone,
+        onAiError,
       })
       .then((unlisten) => {
         cleanup = unlisten;
@@ -121,7 +148,22 @@ export function App() {
     setCompanionStatus,
     onLspStatus,
     onLspDiagnostics,
+    onAiStatus,
+    onAiChunk,
+    onAiDone,
+    onAiError,
   ]);
+
+  // Auto-refresh AI providers when returning from a CLI login terminal window.
+  useEffect(() => {
+    const onFocus = () => {
+      if (!aiStatus.activeProviderId) {
+        void refreshAiProviders();
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [aiStatus.activeProviderId, refreshAiProviders]);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -143,10 +185,13 @@ export function App() {
   const openSettings = useCallback(
     (tab: SettingsTabKey = "general") => {
       void refreshRuntimeMeta();
+      if (tab === "ai") {
+        void refreshAiProviders();
+      }
       setSettingsInitialTab(tab);
       setSettingsOpen(true);
     },
-    [refreshRuntimeMeta],
+    [refreshRuntimeMeta, refreshAiProviders],
   );
 
   const activeDiagnostics = useMemo(
@@ -178,6 +223,18 @@ export function App() {
       onNewTab: () => addTab(),
       onCloseTab: () => closeTab(activeTab.id),
       onOpenSettings: () => openSettings("general"),
+      onToggleAiPane: () =>
+        setRightPaneTab(rightPaneTab === "ai" ? "testcases" : "ai"),
+      onAskAiQuick: () => {
+        const hasCompileErr = Boolean(
+          (activeRunState.compileOutcome && !activeRunState.compileOutcome.success) ||
+            activeDiagnostics.some((d) => d.severity === "error"),
+        );
+        void sendAiAction(activeTab.id, {
+          action: hasCompileErr ? "explain_syntax_error" : "problem_hint",
+          openPanel: true,
+        });
+      },
       onZoomIn: () => void adjustFontSize(1),
       onZoomOut: () => void adjustFontSize(-1),
       onZoomReset: () => void adjustFontSize("reset"),
@@ -185,7 +242,10 @@ export function App() {
     [
       activeTab.id,
       activeTab.testCases,
+      activeRunState.compileOutcome,
+      activeDiagnostics,
       selectedCaseId,
+      rightPaneTab,
       runCases,
       cancelRun,
       copySubmission,
@@ -194,6 +254,8 @@ export function App() {
       addTab,
       closeTab,
       openSettings,
+      setRightPaneTab,
+      sendAiAction,
       adjustFontSize,
     ],
   );
@@ -278,6 +340,7 @@ export function App() {
             formatRequest={formatRequest}
             onChange={(next) => updateCode(activeTab.id, next)}
             onCursorChange={setCursor}
+            onSelectionChange={(sel) => setEditorSelection(activeTab.id, sel)}
             onVimStatusChange={setVimStatus}
             onRequestFormat={requestFormatActiveTab}
             onToast={showToast}
@@ -296,15 +359,32 @@ export function App() {
         />
 
         <div className="h-full min-h-0 min-w-[300px] flex-1 overflow-hidden">
-          <TestCasePanel
+          <RightWorkbenchPanel
+            activePane={rightPaneTab}
+            onChangePane={setRightPaneTab}
             tab={activeTab}
             runState={activeRunState}
+            diagnostics={activeDiagnostics}
             selectedCaseId={selectedCaseId}
             diffMode={diffMode}
+            aiStatus={aiStatus}
+            aiStreamState={aiStreamingByTab[activeTab.id]}
+            statementFetching={Boolean(aiStatementFetchingByTab[activeTab.id])}
+            editorSelection={editorSelectionByTab[activeTab.id] ?? null}
+            autoExplainOnError={settings.ai.autoExplainOnError}
+            onToggleAutoExplain={(next) =>
+              void saveSettings({
+                ...settings,
+                ai: { ...settings.ai, autoExplainOnError: next },
+              })
+            }
             onSelectCase={(caseId) => setSelectedCaseId(activeTab.id, caseId)}
             onDiffModeChange={setDiffMode}
             onCheckerChange={(checker) => setChecker(activeTab.id, checker)}
             onAddCase={() => addTestCase(activeTab.id)}
+            onAddCaseWithContent={(input, expected) =>
+              addTestCaseWithContent(activeTab.id, input, expected)
+            }
             onUpdateCase={(caseId, patch) => updateTestCase(activeTab.id, caseId, patch)}
             onDeleteCase={(caseId) => deleteTestCase(activeTab.id, caseId)}
             onRunSingleCase={(caseId) => void runCases(activeTab.id, [caseId])}
@@ -312,6 +392,18 @@ export function App() {
             onViewFullOutput={(outputRefId, stream, caseNumber) =>
               setFullOutputReq({ outputRefId, stream, caseNumber })
             }
+            onAskAi={(opts) => void sendAiAction(activeTab.id, opts)}
+            onCancelAi={() => void cancelAiRequest(activeTab.id)}
+            onClearAiChat={() => clearAiSession(activeTab.id)}
+            onFetchStatement={() => void fetchProblemStatement(activeTab.id)}
+            onUpdateStatement={(text) => updateProblemStatement(activeTab.id, text)}
+            onOpenAiSettings={() => openSettings("ai")}
+            onRefreshAiProviders={() => void refreshAiProviders()}
+            onRefreshAiModels={(providerId) =>
+              refreshAiModels(providerId).then(() => undefined)
+            }
+            onSelectAiModel={(providerId, modelId) => void selectAiModel(providerId, modelId)}
+            onLaunchAiCliLogin={(providerId) => void launchAiCliLogin(providerId)}
           />
         </div>
       </main>
@@ -323,7 +415,9 @@ export function App() {
         vimStatus={vimStatus}
         compileOutcome={activeRunState.compileOutcome}
         lspStatus={lspStatus}
+        aiStatus={aiStatus}
         onOpenLspSettings={() => openSettings("toolchains")}
+        onOpenAiSettings={() => openSettings("ai")}
       />
 
       {toast && (
@@ -348,6 +442,7 @@ export function App() {
         cacheStats={cacheStats}
         pchStatus={pchStatus}
         lspStatus={lspStatus}
+        aiStatus={aiStatus}
         snippets={snippets}
         snippetRawFiles={snippetRawFiles}
         onClose={() => setSettingsOpen(false)}
@@ -358,6 +453,11 @@ export function App() {
         onUninstallClangd={uninstallClangd}
         onSaveSnippetFile={saveSnippetFile}
         onImportSnippetFile={importSnippetFile}
+        onRefreshAiProviders={refreshAiProviders}
+        onRefreshAiModels={refreshAiModels}
+        onLaunchAiCliLogin={launchAiCliLogin}
+        onSetAiApiKey={setAiApiKey}
+        onDeleteAiApiKey={deleteAiApiKey}
       />
 
       <FullOutputDialog

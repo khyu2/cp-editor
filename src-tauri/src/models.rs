@@ -1,3 +1,4 @@
+use crate::ai::types::{AiSettings, ProblemStatementCache, TabAiSession};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -223,6 +224,10 @@ pub struct TabSession {
     pub problem: Option<ProblemMeta>,
     pub checker: CheckerMode,
     pub test_cases: Vec<TestCaseInput>,
+    #[serde(default)]
+    pub problem_statement: Option<ProblemStatementCache>,
+    #[serde(default)]
+    pub ai_session: TabAiSession,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -270,6 +275,8 @@ pub struct AppSettings {
     pub java_force_main_on_copy: bool,
     pub profiles: HashMap<Language, LanguageProfile>,
     pub templates: HashMap<Language, String>,
+    #[serde(default)]
+    pub ai: AiSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -310,6 +317,8 @@ pub struct SidecarData {
     pub problem: Option<ProblemMeta>,
     pub checker: CheckerMode,
     pub test_cases: Vec<TestCaseInput>,
+    #[serde(default)]
+    pub problem_statement: Option<ProblemStatementCache>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

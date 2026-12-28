@@ -1,4 +1,4 @@
-import { AlertCircle, Columns2, Plus, Rows2 } from "lucide-react";
+import { AlertCircle, Columns2, Plus, Rows2, Sparkles } from "lucide-react";
 import { TestCaseRow } from "@/features/testcase/TestCaseRow";
 import type { TabRunState } from "@/stores/useEditorStore";
 import type {
@@ -26,6 +26,8 @@ interface TestCasePanelProps {
   onRunSingleCase: (caseId: string) => void;
   onJumpToLine: (line: number) => void;
   onViewFullOutput: (outputRefId: string, stream: OutputStreamKind, caseNumber: number) => void;
+  onAskAiCompileError?: () => void;
+  onAskAiCaseFailure?: (caseId: string) => void;
 }
 
 function checkerKey(mode: CheckerMode): string {
@@ -62,6 +64,8 @@ export function TestCasePanel({
   onRunSingleCase,
   onJumpToLine,
   onViewFullOutput,
+  onAskAiCompileError,
+  onAskAiCaseFailure,
 }: TestCasePanelProps) {
   const total = tab.testCases.length;
   const passed = tab.testCases.filter(
@@ -134,9 +138,21 @@ export function TestCasePanel({
 
       {compileFailed && runState.compileOutcome && (
         <div className="shrink-0 border-b border-wa/40 bg-wa/10 px-3 py-2">
-          <div className="mb-1 flex items-center gap-1.5 text-xs font-medium leading-none text-wa">
-            <AlertCircle className="size-3.5 shrink-0" />
-            <span>Compilation Error</span>
+          <div className="mb-1 flex items-center justify-between gap-2 text-xs font-medium leading-none text-wa">
+            <div className="flex items-center gap-1.5">
+              <AlertCircle className="size-3.5 shrink-0" />
+              <span>Compilation Error</span>
+            </div>
+            {onAskAiCompileError && (
+              <button
+                type="button"
+                onClick={onAskAiCompileError}
+                className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-wa/50 bg-bg px-2 text-[11px] font-medium text-fg transition-colors hover:bg-muted"
+              >
+                <Sparkles className="size-3 shrink-0 text-wa" />
+                <span>AI 오류 설명</span>
+              </button>
+            )}
           </div>
           {runState.compileOutcome.diagnostics.length > 0 && (
             <div className="mb-1.5 flex flex-wrap gap-1.5">
@@ -174,6 +190,9 @@ export function TestCasePanel({
             onRunSingle={() => onRunSingleCase(tc.id)}
             onDelete={() => onDeleteCase(tc.id)}
             onViewFullOutput={onViewFullOutput}
+            onAskAiFailure={
+              onAskAiCaseFailure ? () => onAskAiCaseFailure(tc.id) : undefined
+            }
           />
         ))}
       </div>

@@ -2,6 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
+  AiChatRequest,
+  AiChunkEvent,
+  AiDetectionSnapshot,
+  AiDoneEvent,
+  AiErrorEvent,
+  AiProviderId,
+  AiSettings,
   AppSettings,
   BuildCacheStats,
   CompanionProblemPayload,
@@ -19,6 +26,7 @@ import type {
   OutputChunk,
   OutputStreamKind,
   PchStatusInfo,
+  ProblemStatementFetchResult,
   RunCaseFinishEvent,
   RunCaseStartEvent,
   RunCompileEvent,
@@ -71,6 +79,26 @@ public class Main {
 `,
 };
 
+export const DEFAULT_AI_SETTINGS: AiSettings = {
+  selectionMode: "auto",
+  selectedProviderId: null,
+  selectedModel: null,
+  preferredModels: {},
+  autoExplainOnError: false,
+  ollamaBaseUrl: "http://127.0.0.1:11434",
+  customCliPaths: {},
+};
+
+export const FALLBACK_AI_SNAPSHOT: AiDetectionSnapshot = {
+  providers: [],
+  activeProviderId: null,
+  activeProviderLabel: null,
+  activeModel: null,
+  selectionMode: "auto",
+  keyringAvailable: false,
+  checkedAt: 0,
+};
+
 export const FALLBACK_SETTINGS: AppSettings = {
   theme: "dark",
   companionPort: 10043,
@@ -112,6 +140,7 @@ export const FALLBACK_SETTINGS: AppSettings = {
     },
   },
   templates: DEFAULT_TEMPLATES,
+  ai: DEFAULT_AI_SETTINGS,
 };
 
 export const ipc = {
@@ -342,6 +371,60 @@ export const ipc = {
     return invoke<LspStatusInfo>("lsp_uninstall_clangd");
   },
 
+  async aiGetStatus(): Promise<AiDetectionSnapshot> {
+    if (!isTauriRuntime()) return FALLBACK_AI_SNAPSHOT;
+    return invoke<AiDetectionSnapshot>("ai_get_status");
+  },
+
+  async aiDetectProviders(): Promise<AiDetectionSnapshot> {
+    if (!isTauriRuntime()) return FALLBACK_AI_SNAPSHOT;
+    return invoke<AiDetectionSnapshot>("ai_detect_providers");
+  },
+
+  async aiRefreshModels(providerId: AiProviderId): Promise<AiDetectionSnapshot> {
+    if (!isTauriRuntime()) return FALLBACK_AI_SNAPSHOT;
+    return invoke<AiDetectionSnapshot>("ai_refresh_models", { providerId });
+  },
+
+  async aiLaunchCliLogin(providerId: AiProviderId): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke("ai_launch_cli_login", { providerId });
+  },
+
+  async aiSetApiKey(providerId: AiProviderId, apiKey: string): Promise<AiDetectionSnapshot> {
+    if (!isTauriRuntime()) return FALLBACK_AI_SNAPSHOT;
+    return invoke<AiDetectionSnapshot>("ai_set_api_key", { providerId, apiKey });
+  },
+
+  async aiDeleteApiKey(providerId: AiProviderId): Promise<AiDetectionSnapshot> {
+    if (!isTauriRuntime()) return FALLBACK_AI_SNAPSHOT;
+    return invoke<AiDetectionSnapshot>("ai_delete_api_key", { providerId });
+  },
+
+  async aiFetchProblemStatement(url: string): Promise<ProblemStatementFetchResult> {
+    if (!isTauriRuntime()) {
+      return {
+        status: "manual_required",
+        text: null,
+        message: "브라우저 미리보기 모드에서는 지문을 직접 붙여넣어 주세요.",
+        sourceUrl: url,
+      };
+    }
+    return invoke<ProblemStatementFetchResult>("ai_fetch_problem_statement", { url });
+  },
+
+  async aiSendMessage(request: AiChatRequest): Promise<void> {
+    if (!isTauriRuntime()) {
+      throw new Error("AI 실행은 Tauri 데스크톱 앱 환경에서 지원됩니다.");
+    }
+    await invoke("ai_send_message", { request });
+  },
+
+  async aiCancelRequest(tabId: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke("ai_cancel_request", { tabId });
+  },
+
   async pickSavePath(defaultName: string, language: Language): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     const ext = language === "cpp" ? "cpp" : language === "python" ? "py" : "java";
@@ -400,6 +483,10 @@ export const ipc = {
     onCompanionStatus: (e: CompanionStatus) => void;
     onLspStatus: (e: LspStatusInfo) => void;
     onLspDiagnostics: (e: LspDiagnosticsEvent) => void;
+    onAiStatus: (e: AiDetectionSnapshot) => void;
+    onAiChunk: (e: AiChunkEvent) => void;
+    onAiDone: (e: AiDoneEvent) => void;
+    onAiError: (e: AiErrorEvent) => void;
   }): Promise<() => void> {
     if (!isTauriRuntime()) return () => {};
     const unlisteners: UnlistenFn[] = await Promise.all([
@@ -417,6 +504,10 @@ export const ipc = {
       listen<LspDiagnosticsEvent>("lsp:diagnostics", (e) =>
         handlers.onLspDiagnostics(e.payload),
       ),
+      listen<AiDetectionSnapshot>("ai:status", (e) => handlers.onAiStatus(e.payload)),
+      listen<AiChunkEvent>("ai:chunk", (e) => handlers.onAiChunk(e.payload)),
+      listen<AiDoneEvent>("ai:done", (e) => handlers.onAiDone(e.payload)),
+      listen<AiErrorEvent>("ai:error", (e) => handlers.onAiError(e.payload)),
     ]);
     return () => {
       for (const unlisten of unlisteners) {

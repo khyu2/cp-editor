@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, ExternalLink, Play, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Play, Sparkles, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { DiffViewer } from "@/features/testcase/DiffViewer";
 import { formatBytes, formatMemoryKb } from "@/lib/tabHelpers";
@@ -22,6 +22,7 @@ interface TestCaseRowProps {
   onRunSingle: () => void;
   onDelete: () => void;
   onViewFullOutput: (outputRefId: string, stream: OutputStreamKind, caseNumber: number) => void;
+  onAskAiFailure?: () => void;
 }
 
 function verdictMeta(verdict: Verdict | undefined, isRunning: boolean): {
@@ -66,11 +67,16 @@ export function TestCaseRow({
   onRunSingle,
   onDelete,
   onViewFullOutput,
+  onAskAiFailure,
 }: TestCaseRowProps) {
   const [stderrOpen, setStderrOpen] = useState(true);
   const meta = verdictMeta(result?.verdict, isRunning);
   const hasStderr = Boolean(result && result.stderr.text.length > 0);
   const showDiff = Boolean(result && result.verdict === "WA" && result.diff.length > 0);
+  const isFailureVerdict = Boolean(
+    result &&
+      ["WA", "TLE", "MLE", "RE", "OLE", "CE"].includes(result.verdict),
+  );
 
   return (
     <section
@@ -105,6 +111,20 @@ export function TestCaseRow({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {isFailureVerdict && onAskAiFailure && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onAskAiFailure();
+              }}
+              title={`#${index + 1} 케이스 AI 디버깅 및 반례 요청`}
+              className="inline-flex h-6 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded border border-border bg-bg px-1.5 text-[11px] leading-none text-fg-muted transition-colors hover:bg-muted hover:text-fg"
+            >
+              <Sparkles className="size-3 shrink-0 text-tle" />
+              <span>AI 디버깅</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={(e) => {
