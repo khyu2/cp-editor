@@ -285,6 +285,7 @@ pub enum AiActionKind {
     DebugFailure,
     ReviewCode,
     RevealSolution,
+    SummarizeNote,
     FreeChat,
 }
 

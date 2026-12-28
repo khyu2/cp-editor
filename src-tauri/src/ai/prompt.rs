@@ -38,6 +38,7 @@ fn lang_name(lang: Language) -> &'static str {
 
 fn max_output_tokens_for(action: AiActionKind) -> u32 {
     match action {
+        AiActionKind::SummarizeNote => 550,
         AiActionKind::ExplainSyntaxError | AiActionKind::ReviewCode => 650,
         AiActionKind::ProblemHint => 750,
         AiActionKind::DebugFailure | AiActionKind::FreeChat => 1_000,
@@ -111,6 +112,12 @@ fn build_system_prompt(req: &AiChatRequest) -> String {
             "출력 형식:\n\
              - 간결한 완성 코드 1개\n\
              - 핵심 아이디어·복잡도·기존 코드와의 차이 2~3불릿"
+        }
+        AiActionKind::SummarizeNote => {
+            "출력 형식(마크다운 학습 노트 요약, 코드 전체 제외):\n\
+             ## 접근 아이디어\n- 핵심 발상 1~2줄\n\
+             ## 시간·공간 복잡도\n- 시간 O(...), 공간 O(...)\n\
+             ## 실수 및 배운 점\n- 주의할 경계조건·교훈 1~2줄"
         }
         AiActionKind::FreeChat => {
             "질문의 핵심만 2~5줄 이내로 답변(사용자가 자세히 요청한 경우에만 확장)."
@@ -249,7 +256,7 @@ fn build_context_block(req: &AiChatRequest) -> String {
     }
 
     let max_cases = match req.action {
-        AiActionKind::ExplainSyntaxError | AiActionKind::ReviewCode => 0,
+        AiActionKind::ExplainSyntaxError | AiActionKind::ReviewCode | AiActionKind::SummarizeNote => 0,
         AiActionKind::ProblemHint | AiActionKind::RevealSolution => 2,
         AiActionKind::DebugFailure | AiActionKind::FreeChat => 2,
     };

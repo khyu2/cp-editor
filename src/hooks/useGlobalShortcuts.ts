@@ -10,6 +10,8 @@ interface ShortcutActions {
   onNewTab: () => void;
   onCloseTab: () => void;
   onOpenSettings: () => void;
+  onToggleSidebar: () => void;
+  onToggleNotePane: () => void;
   onToggleAiPane: () => void;
   onAskAiQuick: () => void;
   onZoomIn: () => void;
@@ -50,6 +52,12 @@ export function useGlobalShortcuts(actions: ShortcutActions) {
       } else if (e.key === "0") {
         e.preventDefault();
         actions.onZoomReset();
+      } else if (!e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        actions.onToggleSidebar();
+      } else if (e.shiftKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        actions.onToggleNotePane();
       } else if (e.shiftKey && e.key.toLowerCase() === "a") {
         e.preventDefault();
         actions.onToggleAiPane();

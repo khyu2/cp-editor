@@ -13,7 +13,9 @@ import type {
   BuildCacheStats,
   CompanionProblemPayload,
   CompanionStatus,
+  CreateProblemInput,
   DetectedToolchains,
+  ExportProblemsResult,
   HotExitSession,
   Language,
   LoadedSourceFile,
@@ -26,7 +28,10 @@ import type {
   OutputChunk,
   OutputStreamKind,
   PchStatusInfo,
+  ProblemListFilter,
+  ProblemRecord,
   ProblemStatementFetchResult,
+  ProblemSummary,
   RunCaseFinishEvent,
   RunCaseStartEvent,
   RunCompileEvent,
@@ -35,6 +40,8 @@ import type {
   SidecarData,
   SnippetBundle,
   SubmissionCopyResult,
+  TagCount,
+  UpsertCompanionResult,
 } from "@/types/ipc";
 
 export function isTauriRuntime(): boolean {
@@ -423,6 +430,70 @@ export const ipc = {
   async aiCancelRequest(tabId: string): Promise<void> {
     if (!isTauriRuntime()) return;
     await invoke("ai_cancel_request", { tabId });
+  },
+
+  async dbListProblems(filter?: ProblemListFilter): Promise<ProblemSummary[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<ProblemSummary[]>("db_list_problems", { filter: filter ?? null });
+  },
+
+  async dbListTags(): Promise<TagCount[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<TagCount[]>("db_list_tags");
+  },
+
+  async dbGetProblem(problemId: string): Promise<ProblemRecord | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<ProblemRecord | null>("db_get_problem", { problemId });
+  },
+
+  async dbCreateProblem(input: CreateProblemInput): Promise<ProblemRecord> {
+    if (!isTauriRuntime()) {
+      throw new Error("SQLite 노트는 데스크톱 앱 환경에서 지원됩니다.");
+    }
+    return invoke<ProblemRecord>("db_create_problem", { input });
+  },
+
+  async dbUpsertCompanionProblem(
+    payload: CompanionProblemPayload,
+    defaultLanguage: Language,
+    defaultCode: string,
+  ): Promise<UpsertCompanionResult> {
+    return invoke<UpsertCompanionResult>("db_upsert_companion_problem", {
+      payload,
+      defaultLanguage,
+      defaultCode,
+    });
+  },
+
+  async dbSaveProblem(record: ProblemRecord): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke("db_save_problem", { record });
+  },
+
+  async dbDeleteProblem(problemId: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke("db_delete_problem", { problemId });
+  },
+
+  async dbExportProblems(
+    problemIds: string[],
+    targetDir: string,
+  ): Promise<ExportProblemsResult> {
+    return invoke<ExportProblemsResult>("db_export_problems", {
+      problemIds,
+      targetDir,
+    });
+  },
+
+  async pickExportDirectory(): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: "문제 노트를 내보낼 폴더 선택",
+    });
+    return typeof selected === "string" ? selected : null;
   },
 
   async pickSavePath(defaultName: string, language: Language): Promise<string | null> {

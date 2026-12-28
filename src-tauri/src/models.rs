@@ -1,4 +1,5 @@
 use crate::ai::types::{AiSettings, ProblemStatementCache, TabAiSession};
+use crate::db::types::{ProblemPlatform, ProblemStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -228,6 +229,22 @@ pub struct TabSession {
     pub problem_statement: Option<ProblemStatementCache>,
     #[serde(default)]
     pub ai_session: TabAiSession,
+    #[serde(default)]
+    pub problem_id: Option<String>,
+    #[serde(default)]
+    pub platform: Option<ProblemPlatform>,
+    #[serde(default)]
+    pub problem_status: Option<ProblemStatus>,
+    #[serde(default)]
+    pub problem_difficulty: Option<String>,
+    #[serde(default)]
+    pub problem_tags: Vec<String>,
+    #[serde(default)]
+    pub code_by_language: HashMap<Language, String>,
+    #[serde(default)]
+    pub solution_verdicts: HashMap<Language, Verdict>,
+    #[serde(default)]
+    pub note_markdown: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -4,12 +4,16 @@ use crate::ai::types::{
 use crate::clipboard::{prepare_submission_code, SubmitCopyOptions};
 use crate::companion::validate_port;
 use crate::compiler::CompileOptions;
+use crate::db::types::{
+    CreateProblemInput, ExportProblemsResult, ProblemListFilter, ProblemRecord, ProblemSummary,
+    TagCount, UpsertCompanionResult,
+};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AppSettings, BuildCacheStats, CompanionStatus, DetectedToolchains, HotExitSession, Language,
-    LoadedSourceFile, LspCompletionItem, LspHoverResult, LspSignatureHelpResult, LspStatusInfo,
-    LspTextEdit, OutputChunk, OutputStreamKind, PchStatusInfo, RunRequest, SidecarData,
-    SnippetBundle, SubmissionCopyResult,
+    AppSettings, BuildCacheStats, CompanionProblemPayload, CompanionStatus, DetectedToolchains,
+    HotExitSession, Language, LoadedSourceFile, LspCompletionItem, LspHoverResult,
+    LspSignatureHelpResult, LspStatusInfo, LspTextEdit, OutputChunk, OutputStreamKind,
+    PchStatusInfo, RunRequest, SidecarData, SnippetBundle, SubmissionCopyResult,
 };
 use crate::state::AppState;
 use crate::toolchain::detect::detect_toolchains;
@@ -473,4 +477,66 @@ pub async fn ai_send_message(
 pub async fn ai_cancel_request(state: State<'_, AppState>, tab_id: String) -> AppResult<()> {
     state.ai.cancel_request(&tab_id).await;
     Ok(())
+}
+
+#[tauri::command]
+pub fn db_list_problems(
+    state: State<'_, AppState>,
+    filter: Option<ProblemListFilter>,
+) -> AppResult<Vec<ProblemSummary>> {
+    state.db.list_problems(&filter.unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn db_list_tags(state: State<'_, AppState>) -> AppResult<Vec<TagCount>> {
+    state.db.list_tags()
+}
+
+#[tauri::command]
+pub fn db_get_problem(
+    state: State<'_, AppState>,
+    problem_id: String,
+) -> AppResult<Option<ProblemRecord>> {
+    state.db.get_problem(&problem_id)
+}
+
+#[tauri::command]
+pub fn db_create_problem(
+    state: State<'_, AppState>,
+    input: CreateProblemInput,
+) -> AppResult<ProblemRecord> {
+    state.db.create_problem(input)
+}
+
+#[tauri::command]
+pub fn db_upsert_companion_problem(
+    state: State<'_, AppState>,
+    payload: CompanionProblemPayload,
+    default_language: Language,
+    default_code: String,
+) -> AppResult<UpsertCompanionResult> {
+    state
+        .db
+        .upsert_companion_problem(&payload, default_language, &default_code)
+}
+
+#[tauri::command]
+pub fn db_save_problem(state: State<'_, AppState>, record: ProblemRecord) -> AppResult<()> {
+    state.db.save_problem(&record)
+}
+
+#[tauri::command]
+pub fn db_delete_problem(state: State<'_, AppState>, problem_id: String) -> AppResult<()> {
+    state.db.delete_problem(&problem_id)
+}
+
+#[tauri::command]
+pub fn db_export_problems(
+    state: State<'_, AppState>,
+    problem_ids: Vec<String>,
+    target_dir: String,
+) -> AppResult<ExportProblemsResult> {
+    state
+        .db
+        .export_problems(&problem_ids, &PathBuf::from(target_dir))
 }

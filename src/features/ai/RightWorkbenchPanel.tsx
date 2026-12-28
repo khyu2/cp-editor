@@ -1,5 +1,6 @@
-import { ListChecks, Sparkles } from "lucide-react";
+import { FileText, ListChecks, Sparkles } from "lucide-react";
 import { AiTutorPanel } from "@/features/ai/AiTutorPanel";
+import { ProblemNotePanel } from "@/features/notes/ProblemNotePanel";
 import { TestCasePanel } from "@/features/testcase/TestCasePanel";
 import type {
   RightPaneTab,
@@ -14,8 +15,11 @@ import type {
   CheckerMode,
   Diagnostic,
   DiffViewMode,
+  Language,
   OutputStreamKind,
+  ProblemStatus,
   TabSession,
+  TagCount,
   TestCaseInput,
 } from "@/types/ipc";
 
@@ -62,6 +66,18 @@ interface RightWorkbenchPanelProps {
   onRefreshAiModels: (providerId: AiProviderId) => Promise<void> | void;
   onSelectAiModel: (providerId: AiProviderId, modelId: string) => void;
   onLaunchAiCliLogin: (providerId: AiProviderId) => void;
+  allTags: TagCount[];
+  onUpdateProblemMeta: (patch: {
+    title?: string;
+    status?: ProblemStatus;
+    difficulty?: string | null;
+    tags?: string[];
+    noteMarkdown?: string;
+  }) => void;
+  onPromoteScratchpad: (title?: string) => Promise<void>;
+  onSwitchLanguage: (lang: Language) => void;
+  onAppendToNote: (content: string) => void;
+  onExportCurrentProblem: () => void;
 }
 
 export function RightWorkbenchPanel({
@@ -98,6 +114,12 @@ export function RightWorkbenchPanel({
   onRefreshAiModels,
   onSelectAiModel,
   onLaunchAiCliLogin,
+  allTags,
+  onUpdateProblemMeta,
+  onPromoteScratchpad,
+  onSwitchLanguage,
+  onAppendToNote,
+  onExportCurrentProblem,
 }: RightWorkbenchPanelProps) {
   const total = tab.testCases.length;
   const passed = tab.testCases.filter(
@@ -107,6 +129,7 @@ export function RightWorkbenchPanel({
   const compileFailed = Boolean(runState.compileOutcome && !runState.compileOutcome.success);
   const aiStreaming = Boolean(aiStreamState?.active);
   const aiMsgCount = tab.aiSession?.messages.length ?? 0;
+  const hasNote = Boolean(tab.noteMarkdown && tab.noteMarkdown.trim().length > 0);
 
   return (
     <aside className="flex h-full min-h-0 flex-col bg-bg">
@@ -129,6 +152,20 @@ export function RightWorkbenchPanel({
           >
             {compileFailed ? "CE" : completed > 0 ? `${passed}/${total}` : `${total}`}
           </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onChangePane("note")}
+          className={`inline-flex items-center gap-1.5 border-b-2 px-2.5 text-xs font-medium leading-none transition-colors ${
+            activePane === "note"
+              ? "border-fg text-fg"
+              : "border-transparent text-fg-muted hover:text-fg"
+          }`}
+        >
+          <FileText className="size-3.5 shrink-0" />
+          <span>Note</span>
+          {hasNote && <span className="size-1.5 rounded-full bg-ac" />}
         </button>
 
         <button
@@ -182,6 +219,20 @@ export function RightWorkbenchPanel({
               onAskAi({ action: "debug_failure", focusCaseId: caseId, openPanel: true })
             }
           />
+        ) : activePane === "note" ? (
+          <ProblemNotePanel
+            tab={tab}
+            allTags={allTags}
+            aiStreaming={aiStreaming}
+            onUpdateMeta={onUpdateProblemMeta}
+            onPromoteScratchpad={onPromoteScratchpad}
+            onSwitchLanguage={onSwitchLanguage}
+            onSummarizeWithAi={() =>
+              onAskAi({ action: "summarize_note", openPanel: false })
+            }
+            onExportCurrent={onExportCurrentProblem}
+            onJumpToLine={onJumpToLine}
+          />
         ) : (
           <AiTutorPanel
             tab={tab}
@@ -200,6 +251,7 @@ export function RightWorkbenchPanel({
             onUpdateStatement={onUpdateStatement}
             onJumpToLine={onJumpToLine}
             onAddTestCase={onAddCaseWithContent}
+            onAppendToNote={onAppendToNote}
             onOpenAiSettings={onOpenAiSettings}
             onRefreshProviders={onRefreshAiProviders}
             onRefreshModels={onRefreshAiModels}

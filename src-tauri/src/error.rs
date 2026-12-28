@@ -20,6 +20,9 @@ pub enum AppError {
 
     #[error("AI error: {0}")]
     Ai(String),
+
+    #[error("Database error: {0}")]
+    Db(String),
 }
 
 impl Serialize for AppError {

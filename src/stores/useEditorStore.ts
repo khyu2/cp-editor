@@ -11,8 +11,11 @@ import {
   createScratchTab,
   createTestCase,
   generateId,
+  inferPlatformFromUrl,
   mergeCompanionProblem,
   normalizeTabSession,
+  problemRecordToTab,
+  tabToProblemRecord,
 } from "@/lib/tabHelpers";
 import type {
   AiActionKind,
@@ -39,16 +42,21 @@ import type {
   LspDiagnosticsEvent,
   LspStatusInfo,
   PchStatusInfo,
+  ProblemListFilter,
+  ProblemStatus,
+  ProblemSummary,
   RunCaseFinishEvent,
   RunCaseStartEvent,
   RunCompileEvent,
   RunCompletedEvent,
   SidecarData,
   TabSession,
+  TagCount,
   TestCaseInput,
+  Verdict,
 } from "@/types/ipc";
 
-export type RightPaneTab = "testcases" | "ai";
+export type RightPaneTab = "testcases" | "note" | "ai";
 
 export interface TabAiStreamState {
   requestId: string;
@@ -57,6 +65,15 @@ export interface TabAiStreamState {
 }
 
 const MAX_PERSISTED_AI_MESSAGES = 40;
+const SIDEBAR_STORAGE_KEY = "cp-editor.problem-sidebar-open";
+
+function loadInitialSidebarOpen(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 function defaultUserPromptForAction(action: AiActionKind, hintLevel: number): string {
   switch (action) {
@@ -70,6 +87,8 @@ function defaultUserPromptForAction(action: AiActionKind, hintLevel: number): st
       return "현재 코드의 시간·공간 복잡도와 엣지 케이스, 개선점을 리뷰해 주세요.";
     case "reveal_solution":
       return "정답 예시 코드와 핵심 풀이를 설명해 주세요.";
+    case "summarize_note":
+      return "현재 풀이와 접근법을 학습 노트용으로 간결하게 요약해 주세요.";
     case "free_chat":
       return "";
   }
@@ -115,6 +134,11 @@ interface EditorStoreState {
   runStates: Record<string, TabRunState>;
   diffMode: DiffViewMode;
   rightPaneTab: RightPaneTab;
+  problemSidebarOpen: boolean;
+  problemSummaries: ProblemSummary[];
+  problemTags: TagCount[];
+  problemFilter: ProblemListFilter;
+  problemsLoading: boolean;
   aiStatus: AiDetectionSnapshot;
   aiStreamingByTab: Record<string, TabAiStreamState>;
   aiStatementFetchingByTab: Record<string, boolean>;
@@ -203,18 +227,73 @@ interface EditorStoreState {
   onAiChunk: (event: AiChunkEvent) => void;
   onAiDone: (event: AiDoneEvent) => void;
   onAiError: (event: AiErrorEvent) => void;
+
+  toggleProblemSidebar: () => void;
+  setProblemSidebarOpen: (open: boolean) => void;
+  setProblemFilter: (patch: Partial<ProblemListFilter>) => void;
+  refreshProblemLibrary: () => Promise<void>;
+  openProblemFromDb: (problemId: string) => Promise<void>;
+  createNewProblemNote: (input?: {
+    title?: string;
+    url?: string;
+    difficulty?: string;
+    tags?: string[];
+  }) => Promise<void>;
+  promoteScratchpadToProblem: (tabId: string, title?: string) => Promise<void>;
+  updateProblemMeta: (
+    tabId: string,
+    patch: {
+      title?: string;
+      status?: ProblemStatus;
+      difficulty?: string | null;
+      tags?: string[];
+      noteMarkdown?: string;
+    },
+  ) => void;
+  appendToProblemNote: (tabId: string, markdownBlock: string) => void;
+  deleteProblemFromDb: (problemId: string) => Promise<void>;
+  exportProblemsToFolder: (problemIds?: string[]) => Promise<void>;
 }
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+const problemDbSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let librarySearchTimer: ReturnType<typeof setTimeout> | null = null;
 let toastCounter = 0;
 
-function scheduleSessionSave(get: () => EditorStoreState) {
+function scheduleSessionSave(get: () => EditorStoreState, dirtyTabId?: string) {
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
     const { tabs, activeTabId, hydrated } = get();
     if (!hydrated) return;
     void ipc.saveSession({ activeTabId, tabs }).catch(() => {});
   }, 450);
+
+  if (dirtyTabId) {
+    scheduleProblemDbSave(get, dirtyTabId);
+  }
+}
+
+function scheduleProblemDbSave(get: () => EditorStoreState, tabId: string) {
+  const existing = problemDbSaveTimers.get(tabId);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    problemDbSaveTimers.delete(tabId);
+    const { tabs, settings, hydrated, refreshProblemLibrary } = get();
+    if (!hydrated) return;
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab?.problemId) return;
+    const record = tabToProblemRecord(
+      tab,
+      settings.defaultTimeLimitMs,
+      settings.defaultMemoryLimitMb,
+    );
+    if (!record) return;
+    void ipc
+      .dbSaveProblem(record)
+      .then(() => refreshProblemLibrary())
+      .catch(() => {});
+  }, 450);
+  problemDbSaveTimers.set(tabId, timer);
 }
 
 const initialTab = createScratchTab("cpp", FALLBACK_SETTINGS.templates, 0);
@@ -244,6 +323,11 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   runStates: {},
   diffMode: "side-by-side",
   rightPaneTab: "testcases",
+  problemSidebarOpen: loadInitialSidebarOpen(),
+  problemSummaries: [],
+  problemTags: [],
+  problemFilter: {},
+  problemsLoading: false,
   aiStatus: FALLBACK_AI_SNAPSHOT,
   aiStreamingByTab: {},
   aiStatementFetchingByTab: {},
@@ -264,6 +348,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       pchStatus,
       lspStatus,
       aiStatus,
+      problemSummaries,
+      problemTags,
     ] = await Promise.all([
       ipc.getSettings().catch(() => FALLBACK_SETTINGS),
       ipc.loadSession().catch(() => ({ activeTabId: null, tabs: [] })),
@@ -281,6 +367,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         detail: "Waiting for C++ tab",
       })),
       ipc.aiGetStatus().catch(() => FALLBACK_AI_SNAPSHOT),
+      ipc.dbListProblems().catch(() => []),
+      ipc.dbListTags().catch(() => []),
     ]);
 
     const normalizedSettings: AppSettings = {
@@ -315,6 +403,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       pchStatus,
       lspStatus,
       aiStatus,
+      problemSummaries,
+      problemTags,
       tabs: restoredTabs,
       activeTabId: activeId,
     });
@@ -442,15 +532,29 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
   updateCode: (tabId, code) => {
     set((state) => ({
-      tabs: state.tabs.map((t) =>
-        t.id === tabId ? { ...t, code, dirty: true } : t,
-      ),
+      tabs: state.tabs.map((t) => {
+        if (t.id !== tabId) return t;
+        const nextStatus =
+          t.problemId && (!t.problemStatus || t.problemStatus === "todo")
+            ? "solving"
+            : t.problemStatus;
+        return {
+          ...t,
+          code,
+          dirty: true,
+          problemStatus: nextStatus,
+          codeByLanguage: {
+            ...(t.codeByLanguage ?? {}),
+            [t.language]: code,
+          },
+        };
+      }),
       compileDiagnosticsStaleByTab: {
         ...state.compileDiagnosticsStaleByTab,
         [tabId]: true,
       },
     }));
-    scheduleSessionSave(get);
+    scheduleSessionSave(get, tabId);
   },
 
   setLanguage: (tabId, language) => {
@@ -463,23 +567,36 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       delete nextLive[tabId];
       return {
         tabs: state.tabs.map((t) => {
-          if (t.id !== tabId) return t;
-          const oldTemplate = settings.templates[t.language]?.trim() ?? "";
-          const shouldSwapTemplate = t.code.trim() === "" || t.code.trim() === oldTemplate;
-          const nextCode = shouldSwapTemplate ? settings.templates[language] ?? "" : t.code;
-          return { ...t, language, code: nextCode, dirty: true };
+          if (t.id !== tabId || t.language === language) return t;
+          const updatedMap: Partial<Record<Language, string>> = {
+            ...(t.codeByLanguage ?? {}),
+            [t.language]: t.code,
+          };
+          const existingTarget = updatedMap[language];
+          const nextCode =
+            existingTarget !== undefined
+              ? existingTarget
+              : settings.templates[language] ?? "";
+          updatedMap[language] = nextCode;
+          return {
+            ...t,
+            language,
+            code: nextCode,
+            codeByLanguage: updatedMap,
+            dirty: true,
+          };
         }),
         liveDiagnosticsByTab: nextLive,
       };
     });
-    scheduleSessionSave(get);
+    scheduleSessionSave(get, tabId);
   },
 
   setChecker: (tabId, checker) => {
     set((state) => ({
       tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, checker } : t)),
     }));
-    scheduleSessionSave(get);
+    scheduleSessionSave(get, tabId);
   },
 
   setTimeLimit: (tabId, timeLimitMs) => {
@@ -501,7 +618,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         return { ...t, problem };
       }),
     }));
-    scheduleSessionSave(get);
+    scheduleSessionSave(get, tabId);
   },
 
   setMemoryLimit: (tabId, memoryLimitMb) => {
@@ -523,7 +640,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         return { ...t, problem };
       }),
     }));
-    scheduleSessionSave(get);
+    scheduleSessionSave(get, tabId);
   },
 
   addTestCase: (tabId) => {
@@ -534,7 +651,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
           : t,
       ),
     }));
-    scheduleSessionSave(get);
+    scheduleSessionSave(get, tabId);
   },
 
   addTestCaseWithContent: (tabId, input, expected) => {
@@ -547,7 +664,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       ),
       selectedCaseIdByTab: { ...state.selectedCaseIdByTab, [tabId]: nextCase.id },
     }));
-    scheduleSessionSave(get);
+    scheduleSessionSave(get, tabId);
     get().showToast("반례 테스트케이스를 추가했습니다.");
   },
 
@@ -564,7 +681,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
           : t,
       ),
     }));
-    scheduleSessionSave(get);
+    scheduleSessionSave(get, tabId);
   },
 
   deleteTestCase: (tabId, caseId) => {
@@ -578,26 +695,63 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         };
       }),
     }));
-    scheduleSessionSave(get);
+    scheduleSessionSave(get, tabId);
   },
 
   applyCompanionProblem: (payload) => {
-    const { tabs, activeTabId, settings, showToast } = get();
+    const { tabs, activeTabId, settings, showToast, refreshProblemLibrary } = get();
     const active = tabs.find((t) => t.id === activeTabId);
     const defaultLang = active?.language ?? "cpp";
-    const merged = mergeCompanionProblem(tabs, payload, defaultLang, settings.templates);
+    const defaultCode = settings.templates[defaultLang] ?? "";
 
-    set({ tabs: merged.tabs, activeTabId: merged.activeTabId });
-    scheduleSessionSave(get);
+    void ipc
+      .dbUpsertCompanionProblem(payload, defaultLang, defaultCode)
+      .then((res) => {
+        const latestTabs = get().tabs;
+        const existingTab = latestTabs.find(
+          (t) =>
+            t.problemId === res.record.id ||
+            (payload.url.trim().length > 0 &&
+              t.problem?.url?.trim() === payload.url.trim()),
+        );
 
-    if (merged.focusedExisting) {
-      showToast(`기존 탭으로 이동했습니다: ${payload.name}`);
-    } else {
-      showToast(`문제 수신: ${payload.name} (예제 ${payload.tests.length}개)`);
-      if (payload.url.trim()) {
-        void get().fetchProblemStatement(merged.activeTabId, payload.url);
-      }
-    }
+        if (existingTab) {
+          set({ activeTabId: existingTab.id });
+          scheduleSessionSave(get);
+          showToast(`기존 문제 탭으로 이동했습니다: ${res.record.title}`);
+        } else {
+          const newTab = problemRecordToTab(res.record, settings.templates);
+          if (newTab.problem) {
+            newTab.problem.batchId = payload.batchId;
+            newTab.problem.batchSize = payload.batchSize;
+          }
+          set((s) => ({ tabs: [...s.tabs, newTab], activeTabId: newTab.id }));
+          scheduleSessionSave(get);
+          showToast(
+            res.created
+              ? `문제 노트 생성: ${res.record.title} (예제 ${payload.tests.length}개)`
+              : `저장된 문제 노트 불러옴: ${res.record.title}`,
+          );
+          if (
+            payload.url.trim() &&
+            (!res.record.problemStatement || !res.record.problemStatement.text.trim())
+          ) {
+            void get().fetchProblemStatement(newTab.id, payload.url);
+          }
+        }
+        void refreshProblemLibrary();
+      })
+      .catch(() => {
+        // Fallback for non-Tauri preview runtime
+        const merged = mergeCompanionProblem(tabs, payload, defaultLang, settings.templates);
+        set({ tabs: merged.tabs, activeTabId: merged.activeTabId });
+        scheduleSessionSave(get);
+        showToast(
+          merged.focusedExisting
+            ? `기존 탭으로 이동했습니다: ${payload.name}`
+            : `문제 수신: ${payload.name} (예제 ${payload.tests.length}개)`,
+        );
+      });
   },
 
   setCompanionStatus: (status) => set({ companionStatus: status }),
@@ -817,9 +971,55 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
     if (!event.cancelled) {
       const state = get();
+      const run = state.runStates[event.tabId];
+      const tab = state.tabs.find((t) => t.id === event.tabId);
+
+      // Update per-language verdict & problem status for SQLite problem tabs
+      if (run && tab) {
+        let summaryVerdict: Verdict | null = null;
+        if (run.compileOutcome && !run.compileOutcome.success) {
+          summaryVerdict = "CE";
+        } else if (tab.testCases.length > 0) {
+          const results = tab.testCases
+            .map((tc) => run.caseResults[tc.id])
+            .filter(Boolean);
+          if (results.length > 0) {
+            const firstFail = results.find((r) => r.verdict !== "AC");
+            if (firstFail) {
+              summaryVerdict = firstFail.verdict;
+            } else if (results.length === tab.testCases.length) {
+              summaryVerdict = "AC";
+            }
+          }
+        }
+
+        if (summaryVerdict) {
+          set((s) => ({
+            tabs: s.tabs.map((t) => {
+              if (t.id !== event.tabId) return t;
+              let nextStatus = t.problemStatus;
+              if (t.problemId && nextStatus !== "review") {
+                if (summaryVerdict === "AC") {
+                  nextStatus = "solved";
+                } else if (!nextStatus || nextStatus === "todo") {
+                  nextStatus = "solving";
+                }
+              }
+              return {
+                ...t,
+                problemStatus: nextStatus,
+                solutionVerdicts: {
+                  ...(t.solutionVerdicts ?? {}),
+                  [t.language]: summaryVerdict,
+                },
+              };
+            }),
+          }));
+          scheduleSessionSave(get, event.tabId);
+        }
+      }
+
       if (state.settings.ai.autoExplainOnError && state.aiStatus.activeProviderId) {
-        const run = state.runStates[event.tabId];
-        const tab = state.tabs.find((t) => t.id === event.tabId);
         if (run && tab && run.compileOutcome?.success !== false) {
           const reResult = Object.values(run.caseResults).find((r) => r.verdict === "RE");
           if (reResult) {
@@ -1154,7 +1354,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
           };
         }),
       }));
-      scheduleSessionSave(get);
+      scheduleSessionSave(get, tabId);
       if (res.status !== "ready" && !urlOverride) {
         get().showToast(res.message);
       }
@@ -1185,7 +1385,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
           : t,
       ),
     }));
-    scheduleSessionSave(get);
+    scheduleSessionSave(get, tabId);
   },
 
   sendAiAction: async (tabId, options) => {
@@ -1357,7 +1557,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         lastAutoExplainedKeyByTab: nextAuto,
       };
     });
-    scheduleSessionSave(get);
+    scheduleSessionSave(get, tabId);
   },
 
   onAiChunk: (event) => {
@@ -1385,6 +1585,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   onAiDone: (event) => {
+    let summarizedContent: string | null = null;
     set((state) => {
       const stream = state.aiStreamingByTab[event.tabId];
       if (!stream || stream.requestId !== event.requestId) return state;
@@ -1396,17 +1597,21 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
             ...t,
             aiSession: {
               ...prev,
-              messages: prev.messages.map((m) =>
-                m.id === stream.assistantMessageId
-                  ? {
-                      ...m,
-                      providerLabel: `${event.providerLabel}${
-                        event.model && event.model !== "default" ? ` · ${event.model}` : ""
-                      }`,
-                      content: m.content.trim().length > 0 ? m.content : "(응답이 비어 있습니다.)",
-                    }
-                  : m,
-              ),
+              messages: prev.messages.map((m) => {
+                if (m.id !== stream.assistantMessageId) return m;
+                const finalText =
+                  m.content.trim().length > 0 ? m.content : "(응답이 비어 있습니다.)";
+                if (m.action === "summarize_note" && m.content.trim().length > 0) {
+                  summarizedContent = m.content.trim();
+                }
+                return {
+                  ...m,
+                  providerLabel: `${event.providerLabel}${
+                    event.model && event.model !== "default" ? ` · ${event.model}` : ""
+                  }`,
+                  content: finalText,
+                };
+              }),
             },
           };
         }),
@@ -1416,7 +1621,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         },
       };
     });
-    scheduleSessionSave(get);
+    if (summarizedContent) {
+      get().appendToProblemNote(event.tabId, summarizedContent);
+      set({ rightPaneTab: "note" });
+      get().showToast("AI 요약 초안을 노트에 추가했습니다.");
+    }
+    scheduleSessionSave(get, event.tabId);
   },
 
   onAiError: (event) => {
@@ -1451,7 +1661,257 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         },
       };
     });
-    scheduleSessionSave(get);
+    scheduleSessionSave(get, event.tabId);
     get().showToast(event.message, "error");
+  },
+
+  toggleProblemSidebar: () => {
+    const next = !get().problemSidebarOpen;
+    get().setProblemSidebarOpen(next);
+  },
+
+  setProblemSidebarOpen: (open) => {
+    set({ problemSidebarOpen: open });
+    try {
+      localStorage.setItem(SIDEBAR_STORAGE_KEY, open ? "1" : "0");
+    } catch {
+      // ignore storage quota errors
+    }
+    if (open) {
+      void get().refreshProblemLibrary();
+    }
+  },
+
+  setProblemFilter: (patch) => {
+    const nextFilter = { ...get().problemFilter, ...patch };
+    set({ problemFilter: nextFilter });
+    if (librarySearchTimer) clearTimeout(librarySearchTimer);
+    librarySearchTimer = setTimeout(() => {
+      void get().refreshProblemLibrary();
+    }, 180);
+  },
+
+  refreshProblemLibrary: async () => {
+    const { problemFilter } = get();
+    set({ problemsLoading: true });
+    try {
+      const [summaries, tags] = await Promise.all([
+        ipc.dbListProblems(problemFilter),
+        ipc.dbListTags(),
+      ]);
+      set({ problemSummaries: summaries, problemTags: tags });
+    } finally {
+      set({ problemsLoading: false });
+    }
+  },
+
+  openProblemFromDb: async (problemId) => {
+    const { tabs, settings, showToast } = get();
+    const existing = tabs.find((t) => t.problemId === problemId);
+    if (existing) {
+      set({ activeTabId: existing.id });
+      scheduleSessionSave(get);
+      return;
+    }
+
+    try {
+      const record = await ipc.dbGetProblem(problemId);
+      if (!record) {
+        showToast("문제 노트를 찾을 수 없습니다.", "error");
+        return;
+      }
+      const nextTab = problemRecordToTab(record, settings.templates);
+      set((s) => ({ tabs: [...s.tabs, nextTab], activeTabId: nextTab.id }));
+      scheduleSessionSave(get);
+    } catch (err) {
+      showToast(`문제 열기 실패: ${String(err)}`, "error");
+    }
+  },
+
+  createNewProblemNote: async (input) => {
+    const { tabs, activeTabId, settings, showToast, refreshProblemLibrary } = get();
+    const active = tabs.find((t) => t.id === activeTabId);
+    const lang = active?.language ?? "cpp";
+    const title = input?.title?.trim() || "새 문제 노트";
+    try {
+      const record = await ipc.dbCreateProblem({
+        title,
+        url: input?.url?.trim() || null,
+        groupName: null,
+        difficulty: input?.difficulty?.trim() || null,
+        status: "todo",
+        tags: input?.tags ?? [],
+        language: lang,
+        code: settings.templates[lang] ?? "",
+        noteMarkdown: "",
+        timeLimitMs: settings.defaultTimeLimitMs,
+        memoryLimitMb: settings.defaultMemoryLimitMb,
+        checker: { type: "tokenIgnoreWhitespace" },
+        testCases: [createTestCase("", "")],
+        problemStatement: null,
+        aiSession: createEmptyAiSession(),
+      });
+      const nextTab = problemRecordToTab(record, settings.templates);
+      set((s) => ({
+        tabs: [...s.tabs, nextTab],
+        activeTabId: nextTab.id,
+        rightPaneTab: "note",
+      }));
+      scheduleSessionSave(get);
+      void refreshProblemLibrary();
+      showToast(`새 문제 노트 생성: ${record.title}`);
+    } catch (err) {
+      showToast(`문제 생성 실패: ${String(err)}`, "error");
+    }
+  },
+
+  promoteScratchpadToProblem: async (tabId, titleOverride) => {
+    const { tabs, settings, showToast, refreshProblemLibrary } = get();
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab || tab.problemId) return;
+
+    const title = titleOverride?.trim() || tab.problem?.name || tab.title;
+    try {
+      const record = await ipc.dbCreateProblem({
+        title,
+        url: tab.problem?.url ?? null,
+        groupName: tab.problem?.group ?? null,
+        difficulty: tab.problemDifficulty ?? null,
+        status: tab.problemStatus ?? "solving",
+        tags: tab.problemTags ?? [],
+        language: tab.language,
+        code: tab.code,
+        codeByLanguage: tab.codeByLanguage ?? { [tab.language]: tab.code },
+        noteMarkdown: tab.noteMarkdown ?? "",
+        timeLimitMs: tab.problem?.timeLimitMs ?? settings.defaultTimeLimitMs,
+        memoryLimitMb: tab.problem?.memoryLimitMb ?? settings.defaultMemoryLimitMb,
+        checker: tab.checker,
+        testCases: tab.testCases,
+        problemStatement: tab.problemStatement ?? null,
+        aiSession: tab.aiSession ?? createEmptyAiSession(),
+      });
+
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.id === tabId
+            ? {
+                ...t,
+                title: record.title,
+                problemId: record.id,
+                platform: record.platform,
+                problemStatus: record.status,
+                problem: t.problem
+                  ? { ...t.problem, name: record.title }
+                  : {
+                      name: record.title,
+                      group: null,
+                      url: record.url,
+                      timeLimitMs: record.timeLimitMs,
+                      memoryLimitMb: record.memoryLimitMb,
+                      batchId: null,
+                      batchSize: null,
+                    },
+              }
+            : t,
+        ),
+      }));
+      scheduleSessionSave(get);
+      void refreshProblemLibrary();
+      showToast(`SQLite 노트에 저장했습니다: ${record.title}`);
+    } catch (err) {
+      showToast(`노트 저장 실패: ${String(err)}`, "error");
+    }
+  },
+
+  updateProblemMeta: (tabId, patch) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) => {
+        if (t.id !== tabId) return t;
+        const nextTitle = patch.title !== undefined ? patch.title : t.title;
+        return {
+          ...t,
+          title: nextTitle,
+          problem:
+            patch.title !== undefined
+              ? t.problem
+                ? { ...t.problem, name: nextTitle }
+                : {
+                    name: nextTitle,
+                    group: null,
+                    url: null,
+                    timeLimitMs: state.settings.defaultTimeLimitMs,
+                    memoryLimitMb: state.settings.defaultMemoryLimitMb,
+                    batchId: null,
+                    batchSize: null,
+                  }
+              : t.problem,
+          platform:
+            t.platform ??
+            (t.problem ? inferPlatformFromUrl(t.problem.url, t.problem.group) : "custom"),
+          problemStatus:
+            patch.status !== undefined ? patch.status : t.problemStatus ?? "todo",
+          problemDifficulty:
+            patch.difficulty !== undefined ? patch.difficulty : t.problemDifficulty ?? null,
+          problemTags: patch.tags !== undefined ? patch.tags : t.problemTags ?? [],
+          noteMarkdown:
+            patch.noteMarkdown !== undefined ? patch.noteMarkdown : t.noteMarkdown ?? "",
+        };
+      }),
+    }));
+    scheduleSessionSave(get, tabId);
+  },
+
+  appendToProblemNote: (tabId, markdownBlock) => {
+    const trimmed = markdownBlock.trim();
+    if (!trimmed) return;
+    set((state) => ({
+      tabs: state.tabs.map((t) => {
+        if (t.id !== tabId) return t;
+        const prev = (t.noteMarkdown ?? "").trimEnd();
+        const next = prev.length > 0 ? `${prev}\n\n${trimmed}\n` : `${trimmed}\n`;
+        return { ...t, noteMarkdown: next };
+      }),
+    }));
+    scheduleSessionSave(get, tabId);
+    get().showToast("노트에 추가했습니다.");
+  },
+
+  deleteProblemFromDb: async (problemId) => {
+    const { showToast, refreshProblemLibrary } = get();
+    try {
+      await ipc.dbDeleteProblem(problemId);
+      set((state) => ({
+        tabs: state.tabs.map((t) =>
+          t.problemId === problemId ? { ...t, problemId: null } : t,
+        ),
+      }));
+      scheduleSessionSave(get);
+      await refreshProblemLibrary();
+      showToast("문제 노트를 삭제했습니다.");
+    } catch (err) {
+      showToast(`삭제 실패: ${String(err)}`, "error");
+    }
+  },
+
+  exportProblemsToFolder: async (problemIds) => {
+    const { problemSummaries, showToast } = get();
+    const ids =
+      problemIds && problemIds.length > 0
+        ? problemIds
+        : problemSummaries.map((p) => p.id);
+    if (ids.length === 0) {
+      showToast("내보낼 문제 노트가 없습니다.", "error");
+      return;
+    }
+
+    const dir = await ipc.pickExportDirectory();
+    if (!dir) return;
+
+    try {
+      const res = await ipc.dbExportProblems(ids, dir);
+      showToast(`${res.exportedCount}개 문제 노트를 폴더로 내보냈습니다.`);
+    } catch (err) {
+      showToast(`내보내기 실패: ${String(err)}`, "error");
+    }
   },
 }));

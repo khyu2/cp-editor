@@ -234,6 +234,14 @@ mod tests {
                     hint_level: 1,
                     solution_unlocked: false,
                 },
+                problem_id: None,
+                platform: None,
+                problem_status: None,
+                problem_difficulty: None,
+                problem_tags: vec![],
+                code_by_language: std::collections::HashMap::new(),
+                solution_verdicts: std::collections::HashMap::new(),
+                note_markdown: None,
             }],
         };
 

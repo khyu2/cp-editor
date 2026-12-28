@@ -3,6 +3,7 @@ import {
   Copy,
   FolderOpen,
   Moon,
+  PanelLeft,
   Play,
   Save,
   Settings,
@@ -27,6 +28,8 @@ interface TopToolbarProps {
   lspStatus: LspStatusInfo;
   theme: ThemeMode;
   vimMode: boolean;
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
   onLanguageChange: (language: Language) => void;
   onTimeLimitChange: (ms: number) => void;
   onMemoryLimitChange: (mb: number) => void;
@@ -50,6 +53,8 @@ export function TopToolbar({
   lspStatus,
   theme,
   vimMode,
+  sidebarOpen,
+  onToggleSidebar,
   onLanguageChange,
   onTimeLimitChange,
   onMemoryLimitChange,
@@ -69,20 +74,43 @@ export function TopToolbar({
   const copyKey = formatShortcut("⌘⇧C", "Ctrl+Shift+C");
   const formatKey = formatShortcut("⌥⇧F", "Shift+Alt+F");
   const settingsKey = formatShortcut("⌘,", "Ctrl+,");
+  const sidebarKey = formatShortcut("⌘B", "Ctrl+B");
   const canFormat = tab.language === "cpp" && lspStatus.state === "ready";
+
+  const langOptionLabel = (lang: Language, base: string) => {
+    const verdict = tab.solutionVerdicts?.[lang];
+    if (verdict === "AC") return `${base} ✓`;
+    const hasSaved = Boolean(tab.codeByLanguage?.[lang]?.trim().length);
+    return hasSaved && lang !== tab.language ? `${base} •` : base;
+  };
 
   return (
     <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-bg px-3">
       <div className="flex min-w-0 items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          aria-pressed={sidebarOpen}
+          title={`문제 노트 사이드바 (${sidebarKey})`}
+          aria-label="문제 노트 사이드바"
+          className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors ${
+            sidebarOpen
+              ? "border-border-strong bg-muted text-fg"
+              : "border-transparent text-fg-muted hover:bg-muted hover:text-fg"
+          }`}
+        >
+          <PanelLeft className="size-3.5 shrink-0" />
+        </button>
+
         <select
           aria-label="Language"
           value={tab.language}
           onChange={(e) => onLanguageChange(e.target.value as Language)}
           className="h-7 shrink-0 rounded-md border border-border bg-subtle px-2 py-0 text-xs font-medium leading-normal text-fg focus:border-border-strong focus:outline-none"
         >
-          <option value="cpp">C++</option>
-          <option value="python">Python</option>
-          <option value="java">Java</option>
+          <option value="cpp">{langOptionLabel("cpp", "C++")}</option>
+          <option value="python">{langOptionLabel("python", "Python")}</option>
+          <option value="java">{langOptionLabel("java", "Java")}</option>
         </select>
 
         <label className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border bg-subtle px-2 text-xs leading-none text-fg-muted">

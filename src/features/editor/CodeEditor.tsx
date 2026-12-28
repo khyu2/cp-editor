@@ -166,6 +166,7 @@ export function CodeEditor({
   const viewRef = useRef<EditorView | null>(null);
   const statesByTabRef = useRef<Map<string, EditorState>>(new Map());
   const currentTabIdRef = useRef(tabId);
+  const currentStateKeyRef = useRef(`${tabId}:${language}`);
   const currentLanguageRef = useRef(language);
   const currentFilePathRef = useRef(filePath);
   const lspReadyRef = useRef(lspReady);
@@ -373,6 +374,7 @@ export function CodeEditor({
     const view = new EditorView({ state: initialState, parent: host });
     viewRef.current = view;
     currentTabIdRef.current = tabId;
+    currentStateKeyRef.current = `${tabId}:${language}`;
     onVimStatusRef.current(vimMode ? readVimModeLabel(view) : null);
     if (language === "cpp") {
       scheduleLspSync(tabId, value, true);
@@ -391,11 +393,13 @@ export function CodeEditor({
     const view = viewRef.current;
     if (!view) return;
 
-    if (currentTabIdRef.current !== tabId) {
-      statesByTabRef.current.set(currentTabIdRef.current, view.state);
+    const nextKey = `${tabId}:${language}`;
+    if (currentStateKeyRef.current !== nextKey) {
+      statesByTabRef.current.set(currentStateKeyRef.current, view.state);
+      currentStateKeyRef.current = nextKey;
       currentTabIdRef.current = tabId;
 
-      const cached = statesByTabRef.current.get(tabId);
+      const cached = statesByTabRef.current.get(nextKey);
       const nextState =
         cached && cached.doc.toString() === value
           ? cached

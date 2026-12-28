@@ -1,4 +1,4 @@
-import { Check, Copy, Plus, Sparkles } from "lucide-react";
+import { BookmarkPlus, Check, Copy, Plus, Sparkles } from "lucide-react";
 import { useState } from "react";
 import {
   type CounterexampleBlock,
@@ -12,6 +12,7 @@ interface AiMessageViewProps {
   isStreaming: boolean;
   onJumpToLine: (line: number) => void;
   onAddTestCase: (input: string, expected: string) => void;
+  onAppendToNote?: (content: string) => void;
 }
 
 function actionLabel(action: AiActionKind, hintLevel?: number | null): string {
@@ -26,6 +27,8 @@ function actionLabel(action: AiActionKind, hintLevel?: number | null): string {
       return "코드 리뷰";
     case "reveal_solution":
       return "정답 예시";
+    case "summarize_note":
+      return "노트 요약";
     case "free_chat":
       return "질문";
   }
@@ -183,7 +186,10 @@ export function AiMessageView({
   isStreaming,
   onJumpToLine,
   onAddTestCase,
+  onAppendToNote,
 }: AiMessageViewProps) {
+  const [pinned, setPinned] = useState(false);
+
   if (message.role === "user") {
     return (
       <div className="flex flex-col items-end gap-1">
@@ -201,19 +207,45 @@ export function AiMessageView({
 
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex items-center gap-1.5 text-[10px] text-fg-faint">
-        <span className="font-medium text-fg-muted">AI Tutor</span>
-        {message.providerLabel && (
-          <>
-            <span>·</span>
-            <span className="font-mono">{message.providerLabel}</span>
-          </>
-        )}
-        {isStreaming && (
-          <span className="inline-flex items-center gap-1 text-tle">
-            <span className="size-1.5 animate-pulse rounded-full bg-tle" />
-            <span>응답 생성 중...</span>
-          </span>
+      <div className="flex items-center justify-between gap-2 text-[10px] text-fg-faint">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="font-medium text-fg-muted">AI Tutor</span>
+          {message.providerLabel && (
+            <>
+              <span>·</span>
+              <span className="truncate font-mono">{message.providerLabel}</span>
+            </>
+          )}
+          {isStreaming && (
+            <span className="inline-flex items-center gap-1 text-tle">
+              <span className="size-1.5 animate-pulse rounded-full bg-tle" />
+              <span>응답 생성 중...</span>
+            </span>
+          )}
+        </div>
+        {!isStreaming && onAppendToNote && message.content.trim().length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              onAppendToNote(message.content);
+              setPinned(true);
+              setTimeout(() => setPinned(false), 1800);
+            }}
+            title="추가 토큰 없이 이 답변을 문제 노트에 덧붙이기"
+            className="inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-[10px] text-fg-muted transition-colors hover:bg-muted hover:text-fg"
+          >
+            {pinned ? (
+              <>
+                <Check className="size-2.5 text-ac" />
+                <span className="text-ac">노트에 추가됨</span>
+              </>
+            ) : (
+              <>
+                <BookmarkPlus className="size-2.5" />
+                <span>노트에 추가</span>
+              </>
+            )}
+          </button>
         )}
       </div>
 

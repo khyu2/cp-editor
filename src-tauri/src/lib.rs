@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod commands;
 pub mod companion;
 pub mod compiler;
+pub mod db;
 pub mod error;
 pub mod lsp;
 pub mod models;
@@ -16,6 +17,8 @@ use crate::ai::types::{AiChunkEvent, AiDetectionSnapshot, AiDoneEvent, AiErrorEv
 use crate::ai::{AiEventSink, AiService};
 use crate::companion::CompanionServer;
 use crate::compiler::CompilerService;
+use crate::db::migrate::migrate_legacy_session_once;
+use crate::db::ProblemDbService;
 use crate::lsp::{LspEventSink, LspService};
 use crate::models::{LspDiagnosticsEvent, LspStatusInfo};
 use crate::runner::output_store::OutputStore;
@@ -78,6 +81,8 @@ pub fn run() {
                 .unwrap_or_else(|_| CompilerService::default_cache_root());
 
             let storage = StorageService::new(data_dir.clone())?;
+            let db = ProblemDbService::open(data_dir.join("cp-editor.db"))?;
+            let _ = migrate_legacy_session_once(&db, &storage);
             let settings = storage.load_settings()?;
             let initial_port = settings.companion_port;
             let compiler = CompilerService::new(cache_dir.clone())?;
@@ -96,6 +101,7 @@ pub fn run() {
             let state = AppState {
                 settings: RwLock::new(settings),
                 storage,
+                db,
                 compiler,
                 runner,
                 lsp,
@@ -166,6 +172,14 @@ pub fn run() {
             commands::ai_fetch_problem_statement,
             commands::ai_send_message,
             commands::ai_cancel_request,
+            commands::db_list_problems,
+            commands::db_list_tags,
+            commands::db_get_problem,
+            commands::db_create_problem,
+            commands::db_upsert_companion_problem,
+            commands::db_save_problem,
+            commands::db_delete_problem,
+            commands::db_export_problems,
         ])
         .run(tauri::generate_context!())
         .expect("error while running CP Editor");

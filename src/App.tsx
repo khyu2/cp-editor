@@ -3,6 +3,7 @@ import { RightWorkbenchPanel } from "@/features/ai/RightWorkbenchPanel";
 import { CodeEditor } from "@/features/editor/CodeEditor";
 import { mergeTabDiagnostics } from "@/features/editor/lsp/lspAdapters";
 import { StatusBar } from "@/features/editor/StatusBar";
+import { ProblemSidebar } from "@/features/notes/ProblemSidebar";
 import {
   SettingsDialog,
   type SettingsTabKey,
@@ -36,6 +37,11 @@ export function App() {
     runStates,
     diffMode,
     rightPaneTab,
+    problemSidebarOpen,
+    problemSummaries,
+    problemTags,
+    problemFilter,
+    problemsLoading,
     aiStatus,
     aiStreamingByTab,
     aiStatementFetchingByTab,
@@ -101,6 +107,16 @@ export function App() {
     onAiChunk,
     onAiDone,
     onAiError,
+    toggleProblemSidebar,
+    setProblemSidebarOpen,
+    setProblemFilter,
+    openProblemFromDb,
+    createNewProblemNote,
+    promoteScratchpadToProblem,
+    updateProblemMeta,
+    appendToProblemNote,
+    deleteProblemFromDb,
+    exportProblemsToFolder,
   } = useEditorStore();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -223,6 +239,9 @@ export function App() {
       onNewTab: () => addTab(),
       onCloseTab: () => closeTab(activeTab.id),
       onOpenSettings: () => openSettings("general"),
+      onToggleSidebar: toggleProblemSidebar,
+      onToggleNotePane: () =>
+        setRightPaneTab(rightPaneTab === "note" ? "testcases" : "note"),
       onToggleAiPane: () =>
         setRightPaneTab(rightPaneTab === "ai" ? "testcases" : "ai"),
       onAskAiQuick: () => {
@@ -254,6 +273,7 @@ export function App() {
       addTab,
       closeTab,
       openSettings,
+      toggleProblemSidebar,
       setRightPaneTab,
       sendAiAction,
       adjustFontSize,
@@ -305,6 +325,8 @@ export function App() {
         lspStatus={lspStatus}
         theme={settings.theme}
         vimMode={settings.vimMode}
+        sidebarOpen={problemSidebarOpen}
+        onToggleSidebar={toggleProblemSidebar}
         onLanguageChange={(lang) => setLanguage(activeTab.id, lang)}
         onTimeLimitChange={(ms) => setTimeLimit(activeTab.id, ms)}
         onMemoryLimitChange={(mb) => setMemoryLimit(activeTab.id, mb)}
@@ -319,7 +341,24 @@ export function App() {
         onOpenSettings={() => openSettings("general")}
       />
 
-      <main ref={containerRef} className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {problemSidebarOpen && (
+          <ProblemSidebar
+            problems={problemSummaries}
+            allTags={problemTags}
+            filter={problemFilter}
+            loading={problemsLoading}
+            activeProblemId={activeTab.problemId ?? null}
+            onFilterChange={setProblemFilter}
+            onOpenProblem={(pid) => void openProblemFromDb(pid)}
+            onCreateProblem={(input) => createNewProblemNote(input)}
+            onDeleteProblem={(pid) => deleteProblemFromDb(pid)}
+            onExportProblems={(ids) => exportProblemsToFolder(ids)}
+            onClose={() => setProblemSidebarOpen(false)}
+          />
+        )}
+
+        <main ref={containerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <div
           style={{ width: `clamp(280px, ${splitPercent}%, calc(100% - 304px))` }}
           className="h-full min-h-0 shrink-0 overflow-hidden"
@@ -404,9 +443,20 @@ export function App() {
             }
             onSelectAiModel={(providerId, modelId) => void selectAiModel(providerId, modelId)}
             onLaunchAiCliLogin={(providerId) => void launchAiCliLogin(providerId)}
+            allTags={problemTags}
+            onUpdateProblemMeta={(patch) => updateProblemMeta(activeTab.id, patch)}
+            onPromoteScratchpad={(title) => promoteScratchpadToProblem(activeTab.id, title)}
+            onSwitchLanguage={(lang) => setLanguage(activeTab.id, lang)}
+            onAppendToNote={(content) => appendToProblemNote(activeTab.id, content)}
+            onExportCurrentProblem={() => {
+              if (activeTab.problemId) {
+                void exportProblemsToFolder([activeTab.problemId]);
+              }
+            }}
           />
         </div>
-      </main>
+        </main>
+      </div>
 
       <StatusBar
         tab={activeTab}

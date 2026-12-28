@@ -1,9 +1,14 @@
 import type {
   CompanionProblemPayload,
   Language,
+  ProblemPlatform,
+  ProblemRecord,
+  ProblemSolutionRecord,
+  ProblemStatus,
   TabAiSession,
   TabSession,
   TestCaseInput,
+  Verdict,
 } from "@/types/ipc";
 
 export function createEmptyAiSession(): TabAiSession {
@@ -14,7 +19,26 @@ export function createEmptyAiSession(): TabAiSession {
   };
 }
 
+export function inferPlatformFromUrl(
+  url?: string | null,
+  group?: string | null,
+): ProblemPlatform {
+  const combined = `${url ?? ""} ${group ?? ""}`.toLowerCase();
+  if (combined.includes("acmicpc.net") || combined.includes("baekjoon") || combined.includes("boj")) {
+    return "boj";
+  }
+  if (combined.includes("codeforces")) return "codeforces";
+  if (combined.includes("atcoder")) return "atcoder";
+  if (combined.includes("programmers")) return "programmers";
+  if (combined.includes("leetcode")) return "leetcode";
+  return "custom";
+}
+
 export function normalizeTabSession(tab: TabSession): TabSession {
+  const codeByLanguage: Partial<Record<Language, string>> = {
+    ...(tab.codeByLanguage ?? {}),
+    [tab.language]: tab.code,
+  };
   return {
     ...tab,
     problemStatement: tab.problemStatement ?? null,
@@ -25,6 +49,119 @@ export function normalizeTabSession(tab: TabSession): TabSession {
           solutionUnlocked: Boolean(tab.aiSession.solutionUnlocked),
         }
       : createEmptyAiSession(),
+    problemId: tab.problemId ?? null,
+    platform:
+      tab.platform ??
+      (tab.problem ? inferPlatformFromUrl(tab.problem.url, tab.problem.group) : null),
+    problemStatus: tab.problemStatus ?? null,
+    problemDifficulty: tab.problemDifficulty ?? null,
+    problemTags: tab.problemTags ?? [],
+    codeByLanguage,
+    solutionVerdicts: tab.solutionVerdicts ?? {},
+    noteMarkdown: tab.noteMarkdown ?? "",
+  };
+}
+
+export function problemRecordToTab(
+  record: ProblemRecord,
+  templates: Record<Language, string>,
+): TabSession {
+  const codeByLanguage: Partial<Record<Language, string>> = {};
+  const solutionVerdicts: Partial<Record<Language, Verdict>> = {};
+
+  for (const lang of ["cpp", "python", "java"] as const) {
+    const sol = record.solutions[lang];
+    if (sol) {
+      codeByLanguage[lang] = sol.code;
+      if (sol.lastVerdict) {
+        solutionVerdicts[lang] = sol.lastVerdict;
+      }
+    }
+  }
+
+  const activeLang = record.activeLanguage;
+  const activeCode = codeByLanguage[activeLang] ?? templates[activeLang] ?? "";
+  codeByLanguage[activeLang] = activeCode;
+
+  return {
+    id: generateId("tab"),
+    title: record.title,
+    language: activeLang,
+    code: activeCode,
+    filePath: null,
+    dirty: false,
+    problem: {
+      name: record.title,
+      group: record.groupName,
+      url: record.url,
+      timeLimitMs: record.timeLimitMs,
+      memoryLimitMb: record.memoryLimitMb,
+      batchId: null,
+      batchSize: null,
+    },
+    checker: record.checker,
+    testCases:
+      record.testCases.length > 0 ? record.testCases : [createTestCase("", "")],
+    problemStatement: record.problemStatement ?? null,
+    aiSession: record.aiSession ?? createEmptyAiSession(),
+    problemId: record.id,
+    platform: record.platform,
+    problemStatus: record.status,
+    problemDifficulty: record.difficulty,
+    problemTags: record.tags ?? [],
+    codeByLanguage,
+    solutionVerdicts,
+    noteMarkdown: record.noteMarkdown ?? "",
+  };
+}
+
+export function tabToProblemRecord(
+  tab: TabSession,
+  defaultTimeLimitMs: number,
+  defaultMemoryLimitMb: number,
+): ProblemRecord | null {
+  if (!tab.problemId) return null;
+
+  const now = Date.now();
+  const mergedCodes: Partial<Record<Language, string>> = {
+    ...(tab.codeByLanguage ?? {}),
+    [tab.language]: tab.code,
+  };
+
+  const solutions: Partial<Record<Language, ProblemSolutionRecord>> = {};
+  for (const lang of ["cpp", "python", "java"] as const) {
+    const code = mergedCodes[lang];
+    if (code !== undefined) {
+      solutions[lang] = {
+        language: lang,
+        code,
+        lastVerdict: tab.solutionVerdicts?.[lang] ?? null,
+        updatedAt: now,
+      };
+    }
+  }
+
+  return {
+    id: tab.problemId,
+    title: tab.problem?.name ?? tab.title,
+    platform:
+      tab.platform ?? inferPlatformFromUrl(tab.problem?.url, tab.problem?.group),
+    groupName: tab.problem?.group ?? null,
+    url: tab.problem?.url ?? null,
+    status: (tab.problemStatus ?? "todo") as ProblemStatus,
+    difficulty: tab.problemDifficulty ?? null,
+    timeLimitMs: tab.problem?.timeLimitMs ?? defaultTimeLimitMs,
+    memoryLimitMb: tab.problem?.memoryLimitMb ?? defaultMemoryLimitMb,
+    checker: tab.checker,
+    activeLanguage: tab.language,
+    problemStatement: tab.problemStatement ?? null,
+    noteMarkdown: tab.noteMarkdown ?? "",
+    tags: tab.problemTags ?? [],
+    solutions,
+    testCases: tab.testCases,
+    aiSession: tab.aiSession ?? createEmptyAiSession(),
+    createdAt: now,
+    updatedAt: now,
   };
 }
 
@@ -61,6 +198,14 @@ export function createScratchTab(
     testCases: [createTestCase("", "")],
     problemStatement: null,
     aiSession: createEmptyAiSession(),
+    problemId: null,
+    platform: null,
+    problemStatus: null,
+    problemDifficulty: null,
+    problemTags: [],
+    codeByLanguage: { [language]: templates[language] ?? "" },
+    solutionVerdicts: {},
+    noteMarkdown: "",
   };
 }
 
@@ -120,6 +265,14 @@ export function mergeCompanionProblem(
     testCases,
     problemStatement: null,
     aiSession: createEmptyAiSession(),
+    problemId: null,
+    platform: inferPlatformFromUrl(normalizedUrl || null, payload.group.trim() || null),
+    problemStatus: "todo",
+    problemDifficulty: null,
+    problemTags: [],
+    codeByLanguage: { [defaultLanguage]: templates[defaultLanguage] ?? "" },
+    solutionVerdicts: {},
+    noteMarkdown: "",
   };
 
   return {

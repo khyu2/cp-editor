@@ -139,6 +139,14 @@ export interface TabSession {
   testCases: TestCaseInput[];
   problemStatement?: ProblemStatementCache | null;
   aiSession?: TabAiSession;
+  problemId?: string | null;
+  platform?: ProblemPlatform | null;
+  problemStatus?: ProblemStatus | null;
+  problemDifficulty?: string | null;
+  problemTags?: string[];
+  codeByLanguage?: Partial<Record<Language, string>>;
+  solutionVerdicts?: Partial<Record<Language, Verdict>>;
+  noteMarkdown?: string | null;
 }
 
 export interface HotExitSession {
@@ -406,6 +414,7 @@ export type AiActionKind =
   | "debug_failure"
   | "review_code"
   | "reveal_solution"
+  | "summarize_note"
   | "free_chat";
 
 export interface AiChatMessage {
@@ -480,4 +489,102 @@ export interface AiErrorEvent {
   requestId: string;
   tabId: string;
   message: string;
+}
+
+export type ProblemStatus = "todo" | "solving" | "solved" | "review";
+export type ProblemPlatform =
+  | "boj"
+  | "codeforces"
+  | "atcoder"
+  | "programmers"
+  | "leetcode"
+  | "custom";
+
+export interface ProblemSolutionRecord {
+  language: Language;
+  code: string;
+  lastVerdict?: Verdict | null;
+  updatedAt: number;
+}
+
+export interface ProblemSummary {
+  id: string;
+  title: string;
+  platform: ProblemPlatform;
+  groupName: string | null;
+  url: string | null;
+  status: ProblemStatus;
+  difficulty: string | null;
+  activeLanguage: Language;
+  tags: string[];
+  languages: Language[];
+  solutionVerdicts: Partial<Record<Language, Verdict>>;
+  hasNote: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProblemRecord {
+  id: string;
+  title: string;
+  platform: ProblemPlatform;
+  groupName: string | null;
+  url: string | null;
+  status: ProblemStatus;
+  difficulty: string | null;
+  timeLimitMs: number;
+  memoryLimitMb: number;
+  checker: CheckerMode;
+  activeLanguage: Language;
+  problemStatement: ProblemStatementCache | null;
+  noteMarkdown: string;
+  tags: string[];
+  solutions: Partial<Record<Language, ProblemSolutionRecord>>;
+  testCases: TestCaseInput[];
+  aiSession: TabAiSession;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProblemListFilter {
+  query?: string | null;
+  status?: ProblemStatus | null;
+  platform?: ProblemPlatform | null;
+  tag?: string | null;
+  language?: Language | null;
+}
+
+export interface TagCount {
+  tag: string;
+  count: number;
+}
+
+export interface CreateProblemInput {
+  title: string;
+  url?: string | null;
+  groupName?: string | null;
+  difficulty?: string | null;
+  status?: ProblemStatus | null;
+  tags: string[];
+  language: Language;
+  code: string;
+  codeByLanguage?: Partial<Record<Language, string>> | null;
+  noteMarkdown?: string | null;
+  timeLimitMs: number;
+  memoryLimitMb: number;
+  checker: CheckerMode;
+  testCases: TestCaseInput[];
+  problemStatement?: ProblemStatementCache | null;
+  aiSession?: TabAiSession | null;
+}
+
+export interface UpsertCompanionResult {
+  record: ProblemRecord;
+  created: boolean;
+}
+
+export interface ExportProblemsResult {
+  exportedCount: number;
+  targetDir: string;
+  paths: string[];
 }

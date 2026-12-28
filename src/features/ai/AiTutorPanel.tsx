@@ -48,6 +48,7 @@ interface AiTutorPanelProps {
   onUpdateStatement: (text: string) => void;
   onJumpToLine: (line: number) => void;
   onAddTestCase: (input: string, expected: string) => void;
+  onAppendToNote: (content: string) => void;
   onOpenAiSettings: () => void;
   onRefreshProviders: () => void;
   onRefreshModels: (providerId: AiProviderId) => Promise<void> | void;
@@ -72,6 +73,7 @@ export function AiTutorPanel({
   onUpdateStatement,
   onJumpToLine,
   onAddTestCase,
+  onAppendToNote,
   onOpenAiSettings,
   onRefreshProviders,
   onRefreshModels,
@@ -483,6 +485,7 @@ export function AiTutorPanel({
               }
               onJumpToLine={onJumpToLine}
               onAddTestCase={onAddTestCase}
+              onAppendToNote={onAppendToNote}
             />
           ))
         )}
