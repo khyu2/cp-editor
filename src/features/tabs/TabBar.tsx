@@ -1,5 +1,6 @@
 import { Plus, X } from "lucide-react";
 import { useMemo } from "react";
+import { formatShortcut } from "@/lib/platform";
 import { groupTabsForBar } from "@/lib/tabHelpers";
 import type { TabSession } from "@/types/ipc";
 
@@ -46,7 +47,7 @@ export function TabBar({
               className="flex items-stretch border-r border-border-strong bg-muted/40"
             >
               <span
-                className="flex items-center border-r border-border px-2 text-[11px] font-medium text-fg-faint select-none"
+                className="inline-flex items-center whitespace-nowrap border-r border-border px-2 text-[11px] font-medium leading-none text-fg-faint select-none"
                 title={segment.label}
               >
                 {segment.label}
@@ -69,11 +70,11 @@ export function TabBar({
       <button
         type="button"
         onClick={onAdd}
-        title="New Scratchpad Tab (⌘T)"
+        title={`New Scratchpad Tab (${formatShortcut("⌘T", "Ctrl+T")})`}
         aria-label="New tab"
-        className="flex w-9 shrink-0 items-center justify-center border-l border-border text-fg-muted transition-colors hover:bg-muted hover:text-fg"
+        className="inline-flex w-9 shrink-0 items-center justify-center border-l border-border text-fg-muted transition-colors hover:bg-muted hover:text-fg"
       >
-        <Plus className="size-3.5" />
+        <Plus className="size-3.5 shrink-0" />
       </button>
     </div>
   );
@@ -100,7 +101,7 @@ function TabItem({ tab, active, running, onSelect, onClose }: TabItemProps) {
           onSelect(tab.id);
         }
       }}
-      className={`group flex max-w-[200px] shrink-0 cursor-pointer items-center gap-2 border-r border-border px-3 text-xs transition-colors select-none ${
+      className={`group flex max-w-[210px] shrink-0 cursor-pointer items-center gap-2 border-r border-border px-3 text-xs leading-none transition-colors select-none ${
         active
           ? "bg-bg text-fg font-medium"
           : "bg-transparent text-fg-muted hover:bg-muted/60 hover:text-fg"
@@ -115,8 +116,8 @@ function TabItem({ tab, active, running, onSelect, onClose }: TabItemProps) {
               : "bg-transparent"
         }`}
       />
-      <span className="truncate">{tab.title}</span>
-      <span className="font-mono text-[10px] uppercase text-fg-faint">
+      <span className="min-w-0 truncate py-0.5 leading-tight">{tab.title}</span>
+      <span className="shrink-0 font-mono text-[10px] leading-none uppercase text-fg-faint">
         {tab.language}
       </span>
       <button
@@ -126,9 +127,9 @@ function TabItem({ tab, active, running, onSelect, onClose }: TabItemProps) {
           e.stopPropagation();
           onClose(tab.id);
         }}
-        className="ml-auto rounded p-0.5 text-fg-faint opacity-0 transition-opacity hover:bg-muted hover:text-fg group-hover:opacity-100 focus:opacity-100"
+        className="ml-auto inline-flex size-4 shrink-0 items-center justify-center rounded text-fg-faint opacity-0 transition-opacity hover:bg-muted hover:text-fg group-hover:opacity-100 focus:opacity-100"
       >
-        <X className="size-3" />
+        <X className="size-3 shrink-0" />
       </button>
     </div>
   );

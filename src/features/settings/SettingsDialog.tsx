@@ -1,5 +1,9 @@
-import { RefreshCw, Trash2, X } from "lucide-react";
+import { Download, RefreshCw, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import {
+  buildEditorFontStack,
+  EDITOR_FONT_PRESETS,
+} from "@/features/editor/editorTheme";
 import { SnippetsTab } from "@/features/settings/SnippetsTab";
 import { TemplatesTab } from "@/features/settings/TemplatesTab";
 import { formatBytes } from "@/lib/tabHelpers";
@@ -9,54 +13,71 @@ import type {
   CodeSnippet,
   DetectedToolchains,
   Language,
+  LspStatusInfo,
   PchStatusInfo,
   ThemeMode,
 } from "@/types/ipc";
 
+export type SettingsTabKey = "general" | "toolchains" | "templates" | "snippets";
+
 interface SettingsDialogProps {
   open: boolean;
+  initialTab?: SettingsTabKey;
   settings: AppSettings;
   detectedToolchains: DetectedToolchains | null;
   cacheStats: BuildCacheStats;
   pchStatus: PchStatusInfo | null;
+  lspStatus: LspStatusInfo;
   snippets: CodeSnippet[];
   snippetRawFiles: Record<string, string>;
   onClose: () => void;
   onSave: (next: AppSettings) => Promise<void>;
   onAutoDetect: () => Promise<DetectedToolchains>;
   onClearCache: () => Promise<void>;
+  onInstallClangd: () => Promise<void>;
+  onUninstallClangd: () => Promise<void>;
   onSaveSnippetFile: (fileKey: string, rawJsonc: string) => Promise<boolean>;
   onImportSnippetFile: (targetKey: string) => Promise<void>;
 }
 
-type SettingsTabKey = "general" | "toolchains" | "templates" | "snippets";
 const LANGUAGES: Language[] = ["cpp", "python", "java"];
 
 export function SettingsDialog({
   open,
+  initialTab = "general",
   settings,
   detectedToolchains,
   cacheStats,
   pchStatus,
+  lspStatus,
   snippets,
   snippetRawFiles,
   onClose,
   onSave,
   onAutoDetect,
   onClearCache,
+  onInstallClangd,
+  onUninstallClangd,
   onSaveSnippetFile,
   onImportSnippetFile,
 }: SettingsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const [activeTab, setActiveTab] = useState<SettingsTabKey>("general");
+  const [activeTab, setActiveTab] = useState<SettingsTabKey>(initialTab);
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [detecting, setDetecting] = useState(false);
+  const [customFontMode, setCustomFontMode] = useState(
+    () => !(EDITOR_FONT_PRESETS as readonly string[]).includes(settings.fontFamily),
+  );
 
   useEffect(() => {
     if (open) {
       setDraft(settings);
+      setActiveTab(initialTab);
+      setCustomFontMode(
+        !(EDITOR_FONT_PRESETS as readonly string[]).includes(settings.fontFamily),
+      );
     }
-  }, [open, settings]);
+  }, [open, settings, initialTab]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -155,13 +176,13 @@ export function SettingsDialog({
           type="button"
           onClick={() => dialogRef.current?.close()}
           aria-label="Close settings"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-fg-muted hover:bg-muted hover:text-fg"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-muted hover:text-fg"
         >
-          <X className="size-4" />
+          <X className="size-4 shrink-0" />
         </button>
       </div>
 
-      <div className="flex h-9 shrink-0 items-stretch border-b border-border bg-subtle px-4">
+      <div className="cp-scroll flex h-9 shrink-0 items-stretch overflow-x-auto border-b border-border bg-subtle px-4">
         {(
           [
             { key: "general", label: "General" },
@@ -174,7 +195,7 @@ export function SettingsDialog({
             key={t.key}
             type="button"
             onClick={() => setActiveTab(t.key)}
-            className={`border-b-2 px-3 text-xs font-medium transition-colors ${
+            className={`inline-flex shrink-0 items-center whitespace-nowrap border-b-2 px-3 text-xs font-medium leading-none transition-colors ${
               activeTab === t.key
                 ? "border-fg text-fg"
                 : "border-transparent text-fg-muted hover:text-fg"
@@ -193,7 +214,7 @@ export function SettingsDialog({
                 <h2 className="mb-2.5 text-xs font-medium text-fg-muted">
                   Runner & Editor Defaults
                 </h2>
-                <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                   <label className="flex flex-col gap-1">
                     <span className="text-fg-muted">Theme</span>
                     <select
@@ -313,6 +334,57 @@ export function SettingsDialog({
                       className="h-8 rounded-md border border-border bg-bg px-2 font-mono tabular-nums text-fg"
                     />
                   </label>
+
+                  <label className="flex flex-col gap-1">
+                    <span className="text-fg-muted">Editor Font Family</span>
+                    <select
+                      value={customFontMode ? "__custom__" : draft.fontFamily}
+                      onChange={(e) => {
+                        if (e.target.value === "__custom__") {
+                          setCustomFontMode(true);
+                        } else {
+                          setCustomFontMode(false);
+                          setDraft((p) => ({ ...p, fontFamily: e.target.value }));
+                        }
+                      }}
+                      className="h-8 rounded-md border border-border bg-bg px-2 text-fg"
+                    >
+                      {EDITOR_FONT_PRESETS.map((font) => (
+                        <option key={font} value={font}>
+                          {font}
+                        </option>
+                      ))}
+                      <option value="__custom__">Custom font...</option>
+                    </select>
+                  </label>
+
+                  {customFontMode && (
+                    <label className="col-span-2 flex flex-col gap-1">
+                      <span className="text-fg-muted">Custom Font Name</span>
+                      <input
+                        type="text"
+                        value={draft.fontFamily}
+                        placeholder="e.g. Cascadia Mono, D2Coding"
+                        onChange={(e) =>
+                          setDraft((p) => ({ ...p, fontFamily: e.target.value }))
+                        }
+                        className="h-8 rounded-md border border-border bg-bg px-2 font-mono text-fg placeholder:text-fg-faint"
+                      />
+                    </label>
+                  )}
+
+                  <div className="col-span-2 rounded-md border border-border bg-bg px-3 py-2 text-fg">
+                    <div className="mb-1 text-[10px] text-fg-faint">Font Preview</div>
+                    <div
+                      style={{
+                        fontFamily: buildEditorFontStack(draft.fontFamily),
+                        fontSize: `${draft.fontSize}px`,
+                      }}
+                      className="truncate"
+                    >
+                      int main() &#123; vector&lt;int&gt; v; return 0; &#125; // 0O 1lI != &lt;= -&gt;
+                    </div>
+                  </div>
                 </div>
               </section>
 
@@ -331,6 +403,20 @@ export function SettingsDialog({
                     type="checkbox"
                     checked={draft.vimMode}
                     onChange={(e) => setDraft((p) => ({ ...p, vimMode: e.target.checked }))}
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-fg">Format C++ code on Save</div>
+                    <div className="text-[11px] text-fg-faint">
+                      파일 저장 시 clangd 포매터를 자동 실행합니다 (기본: 수동 Shift+Alt+F).
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={draft.formatOnSave}
+                    onChange={(e) => setDraft((p) => ({ ...p, formatOnSave: e.target.checked }))}
                   />
                 </label>
 
@@ -380,9 +466,9 @@ export function SettingsDialog({
                     type="button"
                     onClick={handleAutoDetect}
                     disabled={detecting}
-                    className="flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-xs text-fg-muted hover:bg-muted hover:text-fg disabled:opacity-50"
+                    className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2.5 text-xs leading-none text-fg-muted hover:bg-muted hover:text-fg disabled:opacity-50"
                   >
-                    <RefreshCw className={`size-3 ${detecting ? "animate-spin" : ""}`} />
+                    <RefreshCw className={`size-3 shrink-0 ${detecting ? "animate-spin" : ""}`} />
                     <span>Auto-Detect</span>
                   </button>
                 </div>
@@ -401,17 +487,20 @@ export function SettingsDialog({
                         key={lang}
                         className="rounded-md border border-border bg-bg p-3 text-xs"
                       >
-                        <div className="mb-2 flex items-center justify-between">
-                          <span className="font-mono font-semibold uppercase text-fg">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <span className="shrink-0 font-mono font-semibold uppercase text-fg">
                             {lang}
                           </span>
                           {candidates && candidates.length > 0 && (
-                            <span className="truncate font-mono text-[11px] text-fg-faint">
+                            <span
+                              className="min-w-0 truncate font-mono text-[11px] text-fg-faint"
+                              title={candidates.join(", ")}
+                            >
                               Detected: {candidates.join(", ")}
                             </span>
                           )}
                         </div>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           <label className="flex flex-col gap-1">
                             <span className="text-[11px] text-fg-muted">
                               {lang === "python" ? "Interpreter Path" : "Compiler Path"}
@@ -484,13 +573,13 @@ export function SettingsDialog({
                       {cacheStats.entryCount} cached builds · {formatBytes(cacheStats.totalBytes)}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     <button
                       type="button"
                       onClick={() => void onClearCache()}
-                      className="flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs text-fg-muted hover:bg-muted hover:text-wa"
+                      className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2.5 text-xs leading-none text-fg-muted hover:bg-muted hover:text-wa"
                     >
-                      <Trash2 className="size-3" />
+                      <Trash2 className="size-3 shrink-0" />
                       <span>Clear Cache</span>
                     </button>
                     <input
@@ -516,6 +605,76 @@ export function SettingsDialog({
                     onChange={(e) =>
                       setDraft((p) => ({ ...p, cppPchEnabled: e.target.checked }))
                     }
+                  />
+                </label>
+              </section>
+
+              <section className="space-y-2.5 py-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-medium text-fg-muted">
+                    C++ IntelliSense (Managed clangd LSP)
+                  </h2>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void onInstallClangd()}
+                      disabled={lspStatus.state === "downloading"}
+                      className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2.5 text-xs leading-none text-fg-muted hover:bg-muted hover:text-fg disabled:opacity-50"
+                    >
+                      <Download className="size-3 shrink-0" />
+                      <span>
+                        {lspStatus.state === "downloading"
+                          ? `${lspStatus.progressPercent ?? 0}%`
+                          : lspStatus.managedInstalled
+                            ? "Reinstall"
+                            : "Install Managed"}
+                      </span>
+                    </button>
+                    {lspStatus.managedInstalled && (
+                      <button
+                        type="button"
+                        onClick={() => void onUninstallClangd()}
+                        disabled={lspStatus.state === "downloading"}
+                        className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2.5 text-xs leading-none text-fg-muted hover:bg-muted hover:text-wa disabled:opacity-50"
+                      >
+                        <Trash2 className="size-3 shrink-0" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <label className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-fg">Enable C++ IntelliSense &amp; Live Diagnostics</div>
+                    <div className="font-mono text-[11px] text-fg-faint">
+                      [{lspStatus.state}] {lspStatus.detail}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={draft.cppLspEnabled}
+                    onChange={(e) =>
+                      setDraft((p) => ({ ...p, cppLspEnabled: e.target.checked }))
+                    }
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-fg-muted">
+                    Custom clangd Path (optional — leave blank to use managed app-local clangd)
+                  </span>
+                  <input
+                    type="text"
+                    value={draft.clangdPath ?? ""}
+                    placeholder="Auto (app data tools/clangd or system PATH)"
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        clangdPath: e.target.value.trim() ? e.target.value : null,
+                      }))
+                    }
+                    className="h-7 rounded border border-border bg-bg px-2 font-mono text-xs text-fg placeholder:text-fg-faint"
                   />
                 </label>
               </section>
@@ -548,13 +707,13 @@ export function SettingsDialog({
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}
-            className="h-8 rounded-md border border-border px-3 text-xs text-fg-muted hover:bg-muted hover:text-fg"
+            className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-md border border-border px-3 text-xs leading-none text-fg-muted hover:bg-muted hover:text-fg"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="h-8 rounded-md bg-accent px-3.5 text-xs font-medium text-accent-fg hover:opacity-90"
+            className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-md bg-accent px-3.5 text-xs font-medium leading-none text-accent-fg hover:opacity-90"
           >
             Save Settings
           </button>

@@ -40,9 +40,12 @@ pub fn kill_process_tree(pid: u32) {
 
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         use std::process::Command as StdCommand;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let _ = StdCommand::new("taskkill")
             .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output();
     }
 }
@@ -174,6 +177,7 @@ impl PlatformWaiter {
 #[cfg(windows)]
 fn spawn_platform(command: &str, args: &[String], cwd: &Path) -> std::io::Result<SpawnedProcess> {
     use std::os::windows::io::{AsRawHandle, OwnedHandle};
+    use std::os::windows::process::CommandExt;
     use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -181,12 +185,15 @@ fn spawn_platform(command: &str, args: &[String], cwd: &Path) -> std::io::Result
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     let mut cmd = std::process::Command::new(command);
     cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
 
     let mut child = cmd.spawn()?;
     let pid = child.id();

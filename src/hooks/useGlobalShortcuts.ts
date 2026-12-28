@@ -5,15 +5,25 @@ interface ShortcutActions {
   onRunSelectedCase: () => void;
   onCancelRun: () => void;
   onCopySubmission: () => void;
+  onFormat: () => void;
   onSave: () => void;
   onNewTab: () => void;
   onCloseTab: () => void;
   onOpenSettings: () => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onZoomReset: () => void;
 }
 
 export function useGlobalShortcuts(actions: ShortcutActions) {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.shiftKey && e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        actions.onFormat();
+        return;
+      }
+
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
 
@@ -29,6 +39,15 @@ export function useGlobalShortcuts(actions: ShortcutActions) {
       } else if (e.key === ",") {
         e.preventDefault();
         actions.onOpenSettings();
+      } else if (e.key === "=" || e.key === "+") {
+        e.preventDefault();
+        actions.onZoomIn();
+      } else if (e.key === "-") {
+        e.preventDefault();
+        actions.onZoomOut();
+      } else if (e.key === "0") {
+        e.preventDefault();
+        actions.onZoomReset();
       } else if (e.shiftKey && e.key.toLowerCase() === "c") {
         const hasSelection = (window.getSelection()?.toString().length ?? 0) > 0;
         if (!hasSelection) {

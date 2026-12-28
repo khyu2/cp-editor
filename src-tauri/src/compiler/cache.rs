@@ -1,10 +1,10 @@
+use super::new_command;
 use crate::error::AppResult;
 use crate::models::{BuildCacheStats, Language};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
-use tokio::process::Command;
 
 const DEFAULT_MAX_ENTRIES: usize = 64;
 const DEFAULT_MAX_BYTES: u64 = 256 * 1024 * 1024;
@@ -35,7 +35,7 @@ impl BuildCache {
             }
         }
 
-        let version_raw = Command::new(compiler_path)
+        let version_raw = new_command(compiler_path)
             .arg("--version")
             .output()
             .await

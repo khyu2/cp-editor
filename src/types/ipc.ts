@@ -20,6 +20,8 @@ export type OutputStreamKind = "stdout" | "stderr";
 export interface Diagnostic {
   line: number;
   column: number | null;
+  endLine?: number | null;
+  endColumn?: number | null;
   severity: DiagnosticSeverity;
   message: string;
 }
@@ -150,9 +152,13 @@ export interface AppSettings {
   oleLimitKb: number;
   maxConcurrency: number;
   fontSize: number;
+  fontFamily: string;
   vimMode: boolean;
   binaryCacheEnabled: boolean;
   cppPchEnabled: boolean;
+  cppLspEnabled: boolean;
+  clangdPath: string | null;
+  formatOnSave: boolean;
   stripLocalOnCopy: boolean;
   javaForceMainOnCopy: boolean;
   profiles: Record<Language, LanguageProfile>;
@@ -242,4 +248,72 @@ export interface CodeSnippet {
 export interface SnippetBundle {
   snippets: CodeSnippet[];
   rawFiles: Record<string, string>;
+}
+
+export type LspStatusState =
+  | "idle"
+  | "downloading"
+  | "starting"
+  | "ready"
+  | "fallback"
+  | "disabled";
+
+export interface LspStatusInfo {
+  state: LspStatusState;
+  source: "custom" | "managed" | "system" | null;
+  binaryPath: string | null;
+  managedInstalled: boolean;
+  progressPercent: number | null;
+  detail: string;
+}
+
+export interface LspDiagnosticsEvent {
+  tabId: string;
+  version: number;
+  source: "clangd" | "fallback";
+  diagnostics: Diagnostic[];
+}
+
+export interface LspCompletionItem {
+  label: string;
+  kind: string;
+  detail: string | null;
+  documentation: string | null;
+  insertText: string;
+  isSnippet: boolean;
+  filterText: string | null;
+  sortText: string | null;
+}
+
+export interface LspHoverResult {
+  contents: string;
+  startLine: number | null;
+  startCol: number | null;
+  endLine: number | null;
+  endCol: number | null;
+}
+
+export interface LspSignatureParam {
+  label: string;
+}
+
+export interface LspSignatureInfo {
+  label: string;
+  documentation: string | null;
+  parameters: LspSignatureParam[];
+  activeParameter: number | null;
+}
+
+export interface LspSignatureHelpResult {
+  signatures: LspSignatureInfo[];
+  activeSignature: number;
+  activeParameter: number | null;
+}
+
+export interface LspTextEdit {
+  startLine: number;
+  startCol: number;
+  endLine: number;
+  endCol: number;
+  newText: string;
 }

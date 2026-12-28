@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CodeEditor } from "@/features/editor/CodeEditor";
+import { mergeTabDiagnostics } from "@/features/editor/lsp/lspAdapters";
 import { StatusBar } from "@/features/editor/StatusBar";
-import { SettingsDialog } from "@/features/settings/SettingsDialog";
+import {
+  SettingsDialog,
+  type SettingsTabKey,
+} from "@/features/settings/SettingsDialog";
 import { TabBar } from "@/features/tabs/TabBar";
 import {
   FullOutputDialog,
@@ -23,6 +27,9 @@ export function App() {
     snippetRawFiles,
     cacheStats,
     pchStatus,
+    lspStatus,
+    liveDiagnosticsByTab,
+    compileDiagnosticsStaleByTab,
     tabs,
     activeTabId,
     selectedCaseIdByTab,
@@ -30,10 +37,12 @@ export function App() {
     diffMode,
     toast,
     jumpRequest,
+    formatRequest,
     hydrate,
     setDiffMode,
     showToast,
     requestJumpToLine,
+    requestFormatActiveTab,
     setSelectedCaseId,
     addTab,
     closeTab,
@@ -48,6 +57,11 @@ export function App() {
     deleteTestCase,
     applyCompanionProblem,
     setCompanionStatus,
+    onLspStatus,
+    onLspDiagnostics,
+    installClangd,
+    uninstallClangd,
+    adjustFontSize,
     runCases,
     cancelRun,
     onCompileEvent,
@@ -67,6 +81,7 @@ export function App() {
   } = useEditorStore();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabKey>("general");
   const [fullOutputReq, setFullOutputReq] = useState<FullOutputRequest | null>(null);
   const [cursor, setCursor] = useState({ line: 1, col: 1 });
   const [vimStatus, setVimStatus] = useState<string | null>(null);
@@ -90,6 +105,8 @@ export function App() {
         onRunCompleted,
         onCompanionProblem: applyCompanionProblem,
         onCompanionStatus: setCompanionStatus,
+        onLspStatus,
+        onLspDiagnostics,
       })
       .then((unlisten) => {
         cleanup = unlisten;
@@ -102,6 +119,8 @@ export function App() {
     onRunCompleted,
     applyCompanionProblem,
     setCompanionStatus,
+    onLspStatus,
+    onLspDiagnostics,
   ]);
 
   const activeTab = useMemo(
@@ -121,10 +140,29 @@ export function App() {
     return map;
   }, [runStates]);
 
-  const openSettings = useCallback(() => {
-    void refreshRuntimeMeta();
-    setSettingsOpen(true);
-  }, [refreshRuntimeMeta]);
+  const openSettings = useCallback(
+    (tab: SettingsTabKey = "general") => {
+      void refreshRuntimeMeta();
+      setSettingsInitialTab(tab);
+      setSettingsOpen(true);
+    },
+    [refreshRuntimeMeta],
+  );
+
+  const activeDiagnostics = useMemo(
+    () =>
+      mergeTabDiagnostics(
+        liveDiagnosticsByTab[activeTab.id] ?? [],
+        activeRunState.compileOutcome?.diagnostics ?? [],
+        Boolean(compileDiagnosticsStaleByTab[activeTab.id]),
+      ),
+    [
+      activeRunState.compileOutcome?.diagnostics,
+      activeTab.id,
+      compileDiagnosticsStaleByTab,
+      liveDiagnosticsByTab,
+    ],
+  );
 
   const shortcutActions = useMemo(
     () => ({
@@ -135,10 +173,14 @@ export function App() {
       },
       onCancelRun: () => void cancelRun(activeTab.id),
       onCopySubmission: () => void copySubmission(activeTab.id),
+      onFormat: requestFormatActiveTab,
       onSave: () => void saveTabToFile(activeTab.id, false),
       onNewTab: () => addTab(),
       onCloseTab: () => closeTab(activeTab.id),
-      onOpenSettings: openSettings,
+      onOpenSettings: () => openSettings("general"),
+      onZoomIn: () => void adjustFontSize(1),
+      onZoomOut: () => void adjustFontSize(-1),
+      onZoomReset: () => void adjustFontSize("reset"),
     }),
     [
       activeTab.id,
@@ -147,10 +189,12 @@ export function App() {
       runCases,
       cancelRun,
       copySubmission,
+      requestFormatActiveTab,
       saveTabToFile,
       addTab,
       closeTab,
       openSettings,
+      adjustFontSize,
     ],
   );
   useGlobalShortcuts(shortcutActions);
@@ -196,6 +240,7 @@ export function App() {
         defaultTimeLimitMs={settings.defaultTimeLimitMs}
         defaultMemoryLimitMb={settings.defaultMemoryLimitMb}
         companionStatus={companionStatus}
+        lspStatus={lspStatus}
         theme={settings.theme}
         vimMode={settings.vimMode}
         onLanguageChange={(lang) => setLanguage(activeTab.id, lang)}
@@ -203,32 +248,39 @@ export function App() {
         onMemoryLimitChange={(mb) => setMemoryLimit(activeTab.id, mb)}
         onRunAll={() => void runCases(activeTab.id)}
         onCancelRun={() => void cancelRun(activeTab.id)}
+        onFormat={requestFormatActiveTab}
         onCopySubmission={() => void copySubmission(activeTab.id)}
         onToggleVim={() => void toggleVimMode()}
         onOpenFile={() => void openFileFromDisk()}
         onSaveFile={(withSidecar) => void saveTabToFile(activeTab.id, withSidecar)}
         onToggleTheme={handleToggleTheme}
-        onOpenSettings={openSettings}
+        onOpenSettings={() => openSettings("general")}
       />
 
       <main ref={containerRef} className="flex min-h-0 flex-1 overflow-hidden">
         <div
-          style={{ width: `${splitPercent}%` }}
-          className="h-full min-h-0 min-w-[280px] overflow-hidden"
+          style={{ width: `clamp(280px, ${splitPercent}%, calc(100% - 304px))` }}
+          className="h-full min-h-0 shrink-0 overflow-hidden"
         >
           <CodeEditor
             tabId={activeTab.id}
             value={activeTab.code}
             language={activeTab.language}
+            filePath={activeTab.filePath}
             resolvedTheme={resolvedTheme}
             fontSize={settings.fontSize}
+            fontFamily={settings.fontFamily}
             vimMode={settings.vimMode}
+            lspReady={lspStatus.state === "ready"}
             snippets={snippets}
-            diagnostics={activeRunState.compileOutcome?.diagnostics ?? []}
+            diagnostics={activeDiagnostics}
             jumpRequest={jumpRequest}
+            formatRequest={formatRequest}
             onChange={(next) => updateCode(activeTab.id, next)}
             onCursorChange={setCursor}
             onVimStatusChange={setVimStatus}
+            onRequestFormat={requestFormatActiveTab}
+            onToast={showToast}
           />
         </div>
 
@@ -270,6 +322,8 @@ export function App() {
         cursor={cursor}
         vimStatus={vimStatus}
         compileOutcome={activeRunState.compileOutcome}
+        lspStatus={lspStatus}
+        onOpenLspSettings={() => openSettings("toolchains")}
       />
 
       {toast && (
@@ -288,16 +342,20 @@ export function App() {
 
       <SettingsDialog
         open={settingsOpen}
+        initialTab={settingsInitialTab}
         settings={settings}
         detectedToolchains={detectedToolchains}
         cacheStats={cacheStats}
         pchStatus={pchStatus}
+        lspStatus={lspStatus}
         snippets={snippets}
         snippetRawFiles={snippetRawFiles}
         onClose={() => setSettingsOpen(false)}
         onSave={saveSettings}
         onAutoDetect={refreshDetectedToolchains}
         onClearCache={clearBuildCache}
+        onInstallClangd={installClangd}
+        onUninstallClangd={uninstallClangd}
         onSaveSnippetFile={saveSnippetFile}
         onImportSnippetFile={importSnippetFile}
       />

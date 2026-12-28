@@ -47,14 +47,14 @@ export function SnippetsTab({
 
   return (
     <div className="space-y-3 py-3.5 text-xs">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1">
           {BUCKETS.map((b) => (
             <button
               key={b.key}
               type="button"
               onClick={() => setBucket(b.key)}
-              className={`h-7 rounded-md border px-2.5 text-xs font-medium transition-colors ${
+              className={`inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md border px-2.5 text-xs font-medium leading-none transition-colors ${
                 bucket === b.key
                   ? "border-border-strong bg-muted text-fg"
                   : "border-border bg-transparent text-fg-muted hover:text-fg"
@@ -65,22 +65,22 @@ export function SnippetsTab({
           ))}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => void onImportFile(bucket)}
-            className="flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-xs text-fg-muted hover:bg-muted hover:text-fg"
+            className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2.5 text-xs leading-none text-fg-muted hover:bg-muted hover:text-fg"
           >
-            <Upload className="size-3" />
+            <Upload className="size-3 shrink-0" />
             <span>Import .code-snippets</span>
           </button>
           <button
             type="button"
             disabled={saving}
             onClick={() => void handleSave()}
-            className="flex h-7 items-center gap-1.5 rounded-md border border-border-strong bg-muted px-2.5 text-xs font-medium text-fg hover:bg-subtle disabled:opacity-50"
+            className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border-strong bg-muted px-2.5 text-xs font-medium leading-none text-fg hover:bg-subtle disabled:opacity-50"
           >
-            <Save className="size-3" />
+            <Save className="size-3 shrink-0" />
             <span>Apply JSON</span>
           </button>
         </div>

@@ -48,6 +48,10 @@ pub enum DiagnosticSeverity {
 pub struct Diagnostic {
     pub line: u32,
     pub column: Option<u32>,
+    #[serde(default)]
+    pub end_line: Option<u32>,
+    #[serde(default)]
+    pub end_column: Option<u32>,
     pub severity: DiagnosticSeverity,
     pub message: String,
 }
@@ -232,6 +236,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_font_family() -> String {
+    "Cascadia Mono".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -242,12 +250,20 @@ pub struct AppSettings {
     pub ole_limit_kb: usize,
     pub max_concurrency: usize,
     pub font_size: u16,
+    #[serde(default = "default_font_family")]
+    pub font_family: String,
     #[serde(default)]
     pub vim_mode: bool,
     #[serde(default = "default_true")]
     pub binary_cache_enabled: bool,
     #[serde(default = "default_true")]
     pub cpp_pch_enabled: bool,
+    #[serde(default = "default_true")]
+    pub cpp_lsp_enabled: bool,
+    #[serde(default)]
+    pub clangd_path: Option<String>,
+    #[serde(default)]
+    pub format_on_save: bool,
     #[serde(default = "default_true")]
     pub strip_local_on_copy: bool,
     #[serde(default = "default_true")]
@@ -370,4 +386,82 @@ pub struct CodeSnippet {
 pub struct SnippetBundle {
     pub snippets: Vec<CodeSnippet>,
     pub raw_files: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspStatusInfo {
+    /// "idle" | "downloading" | "starting" | "ready" | "fallback" | "disabled"
+    pub state: String,
+    /// "custom" | "managed" | "system" | null
+    pub source: Option<String>,
+    pub binary_path: Option<String>,
+    pub managed_installed: bool,
+    pub progress_percent: Option<u8>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspDiagnosticsEvent {
+    pub tab_id: String,
+    pub version: i32,
+    pub source: String, // "clangd" | "fallback"
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspCompletionItem {
+    pub label: String,
+    pub kind: String,
+    pub detail: Option<String>,
+    pub documentation: Option<String>,
+    pub insert_text: String,
+    pub is_snippet: bool,
+    pub filter_text: Option<String>,
+    pub sort_text: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspHoverResult {
+    pub contents: String,
+    pub start_line: Option<u32>,
+    pub start_col: Option<u32>,
+    pub end_line: Option<u32>,
+    pub end_col: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspSignatureParam {
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspSignatureInfo {
+    pub label: String,
+    pub documentation: Option<String>,
+    pub parameters: Vec<LspSignatureParam>,
+    pub active_parameter: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspSignatureHelpResult {
+    pub signatures: Vec<LspSignatureInfo>,
+    pub active_signature: u32,
+    pub active_parameter: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspTextEdit {
+    pub start_line: u32,
+    pub start_col: u32,
+    pub end_line: u32,
+    pub end_col: u32,
+    pub new_text: String,
 }

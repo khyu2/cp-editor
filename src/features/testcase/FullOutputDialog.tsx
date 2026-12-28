@@ -137,18 +137,18 @@ export function FullOutputDialog({ request, onClose, onToast }: FullOutputDialog
             type="button"
             onClick={() => void handleSave()}
             disabled={!request}
-            className="flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-fg-muted hover:bg-muted hover:text-fg"
+            className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2.5 text-xs leading-none text-fg-muted hover:bg-muted hover:text-fg disabled:opacity-50"
           >
-            <Download className="size-3.5" />
+            <Download className="size-3.5 shrink-0" />
             <span>Save .txt</span>
           </button>
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}
             aria-label="Close full output viewer"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-fg-muted hover:bg-muted hover:text-fg"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-muted hover:text-fg"
           >
-            <X className="size-4" />
+            <X className="size-4 shrink-0" />
           </button>
         </div>
       </div>
@@ -174,7 +174,7 @@ export function FullOutputDialog({ request, onClose, onToast }: FullOutputDialog
             type="button"
             disabled={loading}
             onClick={() => void loadChunk(request, loadedBytes, true)}
-            className="h-7 rounded-md border border-border bg-bg px-3 text-xs font-medium text-fg hover:bg-muted disabled:opacity-50"
+            className="inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md border border-border bg-bg px-3 text-xs font-medium leading-none text-fg hover:bg-muted disabled:opacity-50"
           >
             {loading ? "Loading..." : "Load Next 64 KB"}
           </button>

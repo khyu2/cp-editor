@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { applyLspTextEditsToString } from "@/features/editor/lsp/lspAdapters";
 import { FALLBACK_SETTINGS, ipc } from "@/lib/ipc";
 import {
   createScratchTab,
@@ -16,8 +17,11 @@ import type {
   CompanionStatus,
   CompileOutcome,
   DetectedToolchains,
+  Diagnostic,
   DiffViewMode,
   Language,
+  LspDiagnosticsEvent,
+  LspStatusInfo,
   PchStatusInfo,
   RunCaseFinishEvent,
   RunCaseStartEvent,
@@ -59,6 +63,9 @@ interface EditorStoreState {
   snippetRawFiles: Record<string, string>;
   cacheStats: BuildCacheStats;
   pchStatus: PchStatusInfo | null;
+  lspStatus: LspStatusInfo;
+  liveDiagnosticsByTab: Record<string, Diagnostic[]>;
+  compileDiagnosticsStaleByTab: Record<string, boolean>;
   tabs: TabSession[];
   activeTabId: string;
   selectedCaseIdByTab: Record<string, string>;
@@ -66,12 +73,14 @@ interface EditorStoreState {
   diffMode: DiffViewMode;
   toast: ToastState | null;
   jumpRequest: { line: number; nonce: number } | null;
+  formatRequest: { tabId: string; nonce: number } | null;
 
   hydrate: () => Promise<void>;
   setDiffMode: (mode: DiffViewMode) => void;
   showToast: (message: string, tone?: "info" | "error") => void;
   clearToast: () => void;
   requestJumpToLine: (line: number) => void;
+  requestFormatActiveTab: () => void;
   setSelectedCaseId: (tabId: string, caseId: string) => void;
 
   addTab: (language?: Language) => void;
@@ -93,6 +102,11 @@ interface EditorStoreState {
 
   applyCompanionProblem: (payload: CompanionProblemPayload) => void;
   setCompanionStatus: (status: CompanionStatus) => void;
+  onLspStatus: (status: LspStatusInfo) => void;
+  onLspDiagnostics: (event: LspDiagnosticsEvent) => void;
+  installClangd: () => Promise<void>;
+  uninstallClangd: () => Promise<void>;
+  adjustFontSize: (delta: number | "reset") => Promise<void>;
 
   runCases: (tabId: string, onlyCaseIds?: string[]) => Promise<void>;
   cancelRun: (tabId: string) => Promise<void>;
@@ -137,6 +151,16 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   snippetRawFiles: {},
   cacheStats: { entryCount: 0, totalBytes: 0 },
   pchStatus: null,
+  lspStatus: {
+    state: "idle",
+    source: null,
+    binaryPath: null,
+    managedInstalled: false,
+    progressPercent: null,
+    detail: "Waiting for C++ tab",
+  },
+  liveDiagnosticsByTab: {},
+  compileDiagnosticsStaleByTab: {},
   tabs: [initialTab],
   activeTabId: initialTab.id,
   selectedCaseIdByTab: {},
@@ -144,23 +168,45 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   diffMode: "side-by-side",
   toast: null,
   jumpRequest: null,
+  formatRequest: null,
 
   hydrate: async () => {
-    const [settings, session, companionStatus, detected, snippetBundle, cacheStats, pchStatus] =
-      await Promise.all([
-        ipc.getSettings().catch(() => FALLBACK_SETTINGS),
-        ipc.loadSession().catch(() => ({ activeTabId: null, tabs: [] })),
-        ipc.getCompanionStatus().catch(() => ({ running: false, port: 10043, error: null })),
-        ipc.detectToolchains().catch(() => null),
-        ipc.loadSnippets().catch(() => ({ snippets: [], rawFiles: {} })),
-        ipc.getBuildCacheStats().catch(() => ({ entryCount: 0, totalBytes: 0 })),
-        ipc.getPchStatus().catch(() => null),
-      ]);
+    const [
+      settings,
+      session,
+      companionStatus,
+      detected,
+      snippetBundle,
+      cacheStats,
+      pchStatus,
+      lspStatus,
+    ] = await Promise.all([
+      ipc.getSettings().catch(() => FALLBACK_SETTINGS),
+      ipc.loadSession().catch(() => ({ activeTabId: null, tabs: [] })),
+      ipc.getCompanionStatus().catch(() => ({ running: false, port: 10043, error: null })),
+      ipc.detectToolchains().catch(() => null),
+      ipc.loadSnippets().catch(() => ({ snippets: [], rawFiles: {} })),
+      ipc.getBuildCacheStats().catch(() => ({ entryCount: 0, totalBytes: 0 })),
+      ipc.getPchStatus().catch(() => null),
+      ipc.lspGetStatus().catch(() => ({
+        state: "idle" as const,
+        source: null,
+        binaryPath: null,
+        managedInstalled: false,
+        progressPercent: null,
+        detail: "Waiting for C++ tab",
+      })),
+    ]);
+
+    const normalizedSettings: AppSettings = {
+      ...FALLBACK_SETTINGS,
+      ...settings,
+    };
 
     const restoredTabs =
       session.tabs.length > 0
         ? session.tabs
-        : [createScratchTab("cpp", settings.templates, 0)];
+        : [createScratchTab("cpp", normalizedSettings.templates, 0)];
 
     const activeId =
       session.activeTabId && restoredTabs.some((t) => t.id === session.activeTabId)
@@ -169,13 +215,14 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
     set({
       hydrated: true,
-      settings,
+      settings: normalizedSettings,
       detectedToolchains: detected,
       companionStatus,
       snippets: snippetBundle.snippets,
       snippetRawFiles: snippetBundle.rawFiles,
       cacheStats,
       pchStatus,
+      lspStatus,
       tabs: restoredTabs,
       activeTabId: activeId,
     });
@@ -198,6 +245,11 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   requestJumpToLine: (line) =>
     set({ jumpRequest: { line, nonce: Date.now() + Math.random() } }),
 
+  requestFormatActiveTab: () => {
+    const { activeTabId } = get();
+    set({ formatRequest: { tabId: activeTabId, nonce: Date.now() + Math.random() } });
+  },
+
   setSelectedCaseId: (tabId, caseId) =>
     set((state) => ({
       selectedCaseIdByTab: { ...state.selectedCaseIdByTab, [tabId]: caseId },
@@ -213,8 +265,9 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   closeTab: (tabId) => {
-    const { tabs, activeTabId, settings, runStates } = get();
+    const { tabs, activeTabId, settings, runStates, liveDiagnosticsByTab, compileDiagnosticsStaleByTab } = get();
     void ipc.cancelRun(tabId);
+    void ipc.lspCloseDocument(tabId);
 
     const idx = tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
@@ -222,10 +275,20 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     const remaining = tabs.filter((t) => t.id !== tabId);
     const nextRunStates = { ...runStates };
     delete nextRunStates[tabId];
+    const nextLiveDiags = { ...liveDiagnosticsByTab };
+    delete nextLiveDiags[tabId];
+    const nextStale = { ...compileDiagnosticsStaleByTab };
+    delete nextStale[tabId];
 
     if (remaining.length === 0) {
       const fresh = createScratchTab("cpp", settings.templates, 0);
-      set({ tabs: [fresh], activeTabId: fresh.id, runStates: nextRunStates });
+      set({
+        tabs: [fresh],
+        activeTabId: fresh.id,
+        runStates: nextRunStates,
+        liveDiagnosticsByTab: nextLiveDiags,
+        compileDiagnosticsStaleByTab: nextStale,
+      });
       scheduleSessionSave(get);
       return;
     }
@@ -235,7 +298,13 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         ? remaining[Math.max(0, idx - 1)].id
         : activeTabId;
 
-    set({ tabs: remaining, activeTabId: nextActive, runStates: nextRunStates });
+    set({
+      tabs: remaining,
+      activeTabId: nextActive,
+      runStates: nextRunStates,
+      liveDiagnosticsByTab: nextLiveDiags,
+      compileDiagnosticsStaleByTab: nextStale,
+    });
     scheduleSessionSave(get);
   },
 
@@ -249,21 +318,33 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       tabs: state.tabs.map((t) =>
         t.id === tabId ? { ...t, code, dirty: true } : t,
       ),
+      compileDiagnosticsStaleByTab: {
+        ...state.compileDiagnosticsStaleByTab,
+        [tabId]: true,
+      },
     }));
     scheduleSessionSave(get);
   },
 
   setLanguage: (tabId, language) => {
     const { settings } = get();
-    set((state) => ({
-      tabs: state.tabs.map((t) => {
-        if (t.id !== tabId) return t;
-        const oldTemplate = settings.templates[t.language]?.trim() ?? "";
-        const shouldSwapTemplate = t.code.trim() === "" || t.code.trim() === oldTemplate;
-        const nextCode = shouldSwapTemplate ? settings.templates[language] ?? "" : t.code;
-        return { ...t, language, code: nextCode, dirty: true };
-      }),
-    }));
+    if (language !== "cpp") {
+      void ipc.lspCloseDocument(tabId);
+    }
+    set((state) => {
+      const nextLive = { ...state.liveDiagnosticsByTab };
+      delete nextLive[tabId];
+      return {
+        tabs: state.tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          const oldTemplate = settings.templates[t.language]?.trim() ?? "";
+          const shouldSwapTemplate = t.code.trim() === "" || t.code.trim() === oldTemplate;
+          const nextCode = shouldSwapTemplate ? settings.templates[language] ?? "" : t.code;
+          return { ...t, language, code: nextCode, dirty: true };
+        }),
+        liveDiagnosticsByTab: nextLive,
+      };
+    });
     scheduleSessionSave(get);
   },
 
@@ -377,6 +458,55 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
   setCompanionStatus: (status) => set({ companionStatus: status }),
 
+  onLspStatus: (status) => set({ lspStatus: status }),
+
+  onLspDiagnostics: (event) =>
+    set((state) => ({
+      liveDiagnosticsByTab: {
+        ...state.liveDiagnosticsByTab,
+        [event.tabId]: event.diagnostics,
+      },
+    })),
+
+  installClangd: async () => {
+    const { showToast } = get();
+    try {
+      const status = await ipc.lspInstallClangd();
+      set({ lspStatus: status });
+      showToast("내장 clangd 설치가 완료되었습니다.");
+    } catch (err) {
+      showToast(`clangd 설치 실패: ${String(err)}`, "error");
+    }
+  },
+
+  uninstallClangd: async () => {
+    const { showToast } = get();
+    try {
+      const status = await ipc.lspUninstallClangd();
+      set({ lspStatus: status });
+      showToast("내장 clangd를 제거했습니다.");
+    } catch (err) {
+      showToast(`clangd 제거 실패: ${String(err)}`, "error");
+    }
+  },
+
+  adjustFontSize: async (delta) => {
+    const { settings, showToast } = get();
+    const nextSize =
+      delta === "reset"
+        ? 13
+        : Math.max(10, Math.min(24, settings.fontSize + delta));
+    if (nextSize === settings.fontSize) return;
+    const next = { ...settings, fontSize: nextSize };
+    set({ settings: next });
+    try {
+      await ipc.saveSettings(next);
+      showToast(`폰트 크기: ${nextSize}px`);
+    } catch {
+      // Keep local zoom even if persistence failed transiently.
+    }
+  },
+
   runCases: async (tabId, onlyCaseIds) => {
     const { tabs, settings, runStates, showToast } = get();
     const tab = tabs.find((t) => t.id === tabId);
@@ -459,6 +589,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
             ...cur,
             compileOutcome: event.outcome,
           },
+        },
+        compileDiagnosticsStaleByTab: {
+          ...state.compileDiagnosticsStaleByTab,
+          [event.tabId]: false,
         },
       };
     });
@@ -543,9 +677,21 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   saveTabToFile: async (tabId, withSidecar, forceDialog = false) => {
-    const { tabs, showToast } = get();
+    const { tabs, settings, lspStatus, showToast } = get();
     const tab = tabs.find((t) => t.id === tabId);
     if (!tab) return;
+
+    let codeToSave = tab.code;
+    if (settings.formatOnSave && tab.language === "cpp" && lspStatus.state === "ready") {
+      try {
+        const edits = await ipc.lspFormatDocument(tab.id, tab.code, tab.filePath);
+        if (edits.length > 0) {
+          codeToSave = applyLspTextEditsToString(tab.code, edits);
+        }
+      } catch {
+        // Proceed with save even if formatting fails.
+      }
+    }
 
     let targetPath = forceDialog ? null : tab.filePath;
     if (!targetPath) {
@@ -565,13 +711,14 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       : null;
 
     try {
-      await ipc.saveSourceFile(targetPath, tab.code, sidecar);
+      await ipc.saveSourceFile(targetPath, codeToSave, sidecar);
       const baseName = targetPath.split(/[\\/]/).pop() ?? tab.title;
       set((state) => ({
         tabs: state.tabs.map((t) =>
           t.id === tabId
             ? {
                 ...t,
+                code: codeToSave,
                 filePath: targetPath,
                 title: t.problem ? t.title : baseName,
                 dirty: false,
@@ -640,11 +787,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   refreshRuntimeMeta: async () => {
-    const [cacheStats, pchStatus] = await Promise.all([
+    const [cacheStats, pchStatus, lspStatus] = await Promise.all([
       ipc.getBuildCacheStats().catch(() => ({ entryCount: 0, totalBytes: 0 })),
       ipc.getPchStatus().catch(() => null),
+      ipc.lspGetStatus().catch(() => get().lspStatus),
     ]);
-    set({ cacheStats, pchStatus });
+    set({ cacheStats, pchStatus, lspStatus });
   },
 
   clearBuildCache: async () => {

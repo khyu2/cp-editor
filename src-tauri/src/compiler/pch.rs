@@ -1,3 +1,4 @@
+use super::new_command;
 use crate::error::AppResult;
 use crate::models::{LanguageProfile, PchStatusInfo};
 use std::collections::HashMap;
@@ -5,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 use tokio::sync::Mutex as AsyncMutex;
 
 #[derive(Debug, Clone)]
@@ -82,6 +82,21 @@ impl PchManager {
         }
     }
 
+    pub async fn get_cached_pch(&self, profile: &LanguageProfile) -> Option<PchArtifact> {
+        let probe = self.probe_compiler(profile).await;
+        if !probe.supported {
+            return None;
+        }
+        let key = self.pch_key(profile, &probe);
+        let pch_dir = self.root_dir.join(&key);
+        let pch_file = self.pch_output_path(&key, probe.flavor);
+        if pch_file.exists() {
+            Some(self.build_artifact(&key, &pch_dir, &pch_file, probe.flavor))
+        } else {
+            None
+        }
+    }
+
     pub async fn ensure_pch(&self, profile: &LanguageProfile) -> Option<PchArtifact> {
         let probe = self.probe_compiler(profile).await;
         if !probe.supported {
@@ -137,7 +152,7 @@ impl PchManager {
             }
         }
 
-        let version_raw = Command::new(&profile.compiler_path)
+        let version_raw = new_command(&profile.compiler_path)
             .arg("--version")
             .output()
             .await
@@ -233,7 +248,7 @@ impl PchManager {
         tokio::fs::write(&header_path, header_content).await?;
 
         let tmp_pch = pch_file.with_extension("tmp-pch");
-        let output = Command::new(&profile.compiler_path)
+        let output = new_command(&profile.compiler_path)
             .arg("-x")
             .arg("c++-header")
             .args(&profile.compile_flags)
@@ -264,7 +279,7 @@ impl PchManager {
 }
 
 async fn probe_header_available(compiler_path: &str, compile_flags: &[String]) -> bool {
-    let mut child = match Command::new(compiler_path)
+    let mut child = match new_command(compiler_path)
         .args(compile_flags)
         .args(["-E", "-x", "c++", "-"])
         .stdin(Stdio::piped())

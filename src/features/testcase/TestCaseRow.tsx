@@ -80,22 +80,25 @@ export function TestCaseRow({
       }`}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="font-mono text-xs font-medium tabular-nums text-fg-muted">
+        <div className="flex min-w-0 items-center gap-2 leading-none">
+          <span className="shrink-0 font-mono text-xs font-medium leading-none tabular-nums text-fg-muted">
             #{index + 1}
           </span>
-          <span className="inline-flex items-center gap-1.5 font-mono text-xs font-medium">
-            <span className={`size-1.5 rounded-full ${meta.dotClass}`} />
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-medium leading-none">
+            <span className={`size-1.5 shrink-0 rounded-full ${meta.dotClass}`} />
             <span className={meta.textClass}>{meta.label}</span>
           </span>
           {result && (
-            <span className="font-mono text-[11px] tabular-nums text-fg-faint">
+            <span className="shrink-0 font-mono text-[11px] leading-none tabular-nums text-fg-faint">
               {result.timeMs} ms
               {result.memoryKb !== null ? ` · ${formatMemoryKb(result.memoryKb)}` : ""}
             </span>
           )}
           {result?.message && (
-            <span className="truncate text-[11px] text-fg-muted" title={result.message}>
+            <span
+              className="min-w-0 truncate text-[11px] leading-tight text-fg-muted"
+              title={result.message}
+            >
               {result.message}
             </span>
           )}
@@ -110,9 +113,9 @@ export function TestCaseRow({
             }}
             disabled={isRunning}
             title={`Run case #${index + 1}`}
-            className="flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-fg-muted transition-colors hover:bg-muted hover:text-fg disabled:opacity-40"
+            className="inline-flex h-6 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 text-[11px] leading-none text-fg-muted transition-colors hover:bg-muted hover:text-fg disabled:opacity-40"
           >
-            <Play className="size-3" />
+            <Play className="size-3 shrink-0" />
             <span>Run</span>
           </button>
           <button
@@ -123,16 +126,16 @@ export function TestCaseRow({
             }}
             title={`Delete case #${index + 1}`}
             aria-label={`Delete case ${index + 1}`}
-            className="flex h-6 w-6 items-center justify-center rounded text-fg-faint transition-colors hover:bg-muted hover:text-wa"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg-faint transition-colors hover:bg-muted hover:text-wa"
           >
-            <Trash2 className="size-3" />
+            <Trash2 className="size-3 shrink-0" />
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
-        <div>
-          <div className="mb-1 text-[11px] font-medium text-fg-faint">Input</div>
+      <div className="grid grid-cols-1 gap-2 @[400px]:grid-cols-2">
+        <div className="min-w-0">
+          <div className="mb-1 text-[11px] font-medium leading-none text-fg-faint">Input</div>
           <textarea
             value={testCase.input}
             onFocus={onSelect}
@@ -140,11 +143,11 @@ export function TestCaseRow({
             rows={4}
             spellCheck={false}
             placeholder="stdin..."
-            className="cp-scroll w-full resize-y rounded-md border border-border bg-subtle p-2 font-mono text-xs text-fg placeholder:text-fg-faint focus:border-border-strong focus:outline-none"
+            className="cp-scroll block w-full resize-y rounded-md border border-border bg-subtle p-2 font-mono text-xs leading-relaxed text-fg placeholder:text-fg-faint focus:border-border-strong focus:outline-none"
           />
         </div>
-        <div>
-          <div className="mb-1 text-[11px] font-medium text-fg-faint">Expected</div>
+        <div className="min-w-0">
+          <div className="mb-1 text-[11px] font-medium leading-none text-fg-faint">Expected</div>
           <textarea
             value={testCase.expected}
             onFocus={onSelect}
@@ -152,7 +155,7 @@ export function TestCaseRow({
             rows={4}
             spellCheck={false}
             placeholder="expected stdout..."
-            className="cp-scroll w-full resize-y rounded-md border border-border bg-subtle p-2 font-mono text-xs text-fg placeholder:text-fg-faint focus:border-border-strong focus:outline-none"
+            className="cp-scroll block w-full resize-y rounded-md border border-border bg-subtle p-2 font-mono text-xs leading-relaxed text-fg placeholder:text-fg-faint focus:border-border-strong focus:outline-none"
           />
         </div>
       </div>
@@ -161,10 +164,10 @@ export function TestCaseRow({
         <div className="mt-2 space-y-2">
           {showDiff ? (
             <div>
-              <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-fg-faint">
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-none text-fg-faint">
                 <span>Diff ({diffMode === "side-by-side" ? "Split" : "Unified"})</span>
                 {result.stdout.truncated && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono tabular-nums text-tle">
                       64 KB / {formatBytes(result.stdout.totalBytes)} (full judged)
                     </span>
@@ -174,9 +177,9 @@ export function TestCaseRow({
                         onClick={() =>
                           onViewFullOutput(result.outputRefId!, "stdout", index + 1)
                         }
-                        className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] text-fg hover:bg-muted"
+                        className="inline-flex h-5 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded border border-border px-1.5 text-[11px] leading-none text-fg hover:bg-muted"
                       >
-                        <ExternalLink className="size-3" />
+                        <ExternalLink className="size-3 shrink-0" />
                         <span>View Full</span>
                       </button>
                     )}
@@ -187,10 +190,10 @@ export function TestCaseRow({
             </div>
           ) : (
             <div>
-              <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-fg-faint">
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-none text-fg-faint">
                 <span>Actual Output</span>
                 {result.stdout.truncated && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono tabular-nums text-tle">
                       64 KB / {formatBytes(result.stdout.totalBytes)} (full judged)
                     </span>
@@ -200,9 +203,9 @@ export function TestCaseRow({
                         onClick={() =>
                           onViewFullOutput(result.outputRefId!, "stdout", index + 1)
                         }
-                        className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] text-fg hover:bg-muted"
+                        className="inline-flex h-5 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded border border-border px-1.5 text-[11px] leading-none text-fg hover:bg-muted"
                       >
-                        <ExternalLink className="size-3" />
+                        <ExternalLink className="size-3 shrink-0" />
                         <span>View Full</span>
                       </button>
                     )}
@@ -217,21 +220,21 @@ export function TestCaseRow({
 
           {hasStderr && (
             <div className="rounded-md border border-border bg-subtle/60">
-              <div className="flex items-center justify-between px-2 py-1">
+              <div className="flex items-center justify-between gap-2 px-2 py-1">
                 <button
                   type="button"
                   onClick={() => setStderrOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-fg-muted hover:text-fg"
+                  className="inline-flex h-5 items-center gap-1 font-mono text-[11px] font-medium leading-none text-fg-muted hover:text-fg"
                 >
                   {stderrOpen ? (
-                    <ChevronDown className="size-3" />
+                    <ChevronDown className="size-3 shrink-0" />
                   ) : (
-                    <ChevronRight className="size-3" />
+                    <ChevronRight className="size-3 shrink-0" />
                   )}
-                  stderr
+                  <span>stderr</span>
                 </button>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-[10px] tabular-nums text-fg-faint">
+                  <span className="font-mono text-[10px] leading-none tabular-nums text-fg-faint">
                     {formatBytes(result.stderr.totalBytes)}
                     {result.stderr.truncated ? " (truncated)" : ""}
                   </span>
@@ -241,9 +244,9 @@ export function TestCaseRow({
                       onClick={() =>
                         onViewFullOutput(result.outputRefId!, "stderr", index + 1)
                       }
-                      className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] text-fg hover:bg-muted"
+                      className="inline-flex h-5 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded border border-border px-1.5 text-[10px] leading-none text-fg hover:bg-muted"
                     >
-                      <ExternalLink className="size-2.5" />
+                      <ExternalLink className="size-2.5 shrink-0" />
                       <span>Full</span>
                     </button>
                   )}

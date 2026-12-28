@@ -100,6 +100,22 @@ impl CompilerService {
         self.pch.status(profile, enabled).await
     }
 
+    pub async fn cached_pch_flags(
+        &self,
+        code: &str,
+        profile: &LanguageProfile,
+        enabled: bool,
+    ) -> Vec<String> {
+        if !enabled || !PchManager::code_uses_bits_stdcpp(code) {
+            return vec![];
+        }
+        self.pch
+            .get_cached_pch(profile)
+            .await
+            .map(|art| art.extra_flags)
+            .unwrap_or_default()
+    }
+
     pub async fn compile(
         &self,
         language: Language,
@@ -408,7 +424,7 @@ async fn run_cpp_compiler(
     tokio::fs::write(&src_path, code).await?;
 
     let started = Instant::now();
-    let mut cmd = Command::new(&profile.compiler_path);
+    let mut cmd = new_command(&profile.compiler_path);
     if let Some(pch) = pch_art {
         cmd.args(&pch.extra_flags);
     }
@@ -451,7 +467,7 @@ async fn verify_python_syntax(
     cwd: &Path,
 ) -> AppResult<CompileOutcome> {
     let started = Instant::now();
-    let output = Command::new(python_bin)
+    let output = new_command(python_bin)
         .arg("-m")
         .arg("py_compile")
         .arg(src_path)
@@ -485,7 +501,7 @@ async fn run_javac(
     tokio::fs::write(&src_path, cleaned_source).await?;
 
     let started = Instant::now();
-    let output = Command::new(&profile.compiler_path)
+    let output = new_command(&profile.compiler_path)
         .args(&profile.compile_flags)
         .arg(&src_path)
         .current_dir(dir)
@@ -509,6 +525,16 @@ async fn run_javac(
         cache_hit: false,
         pch_used: false,
     })
+}
+
+pub(crate) fn new_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
 }
 
 async fn copy_class_files(from: &Path, to: &Path) -> AppResult<()> {

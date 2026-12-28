@@ -4,7 +4,8 @@ use crate::compiler::CompileOptions;
 use crate::error::{AppError, AppResult};
 use crate::models::{
     AppSettings, BuildCacheStats, CompanionStatus, DetectedToolchains, HotExitSession, Language,
-    LoadedSourceFile, OutputChunk, OutputStreamKind, PchStatusInfo, RunRequest, SidecarData,
+    LoadedSourceFile, LspCompletionItem, LspHoverResult, LspSignatureHelpResult, LspStatusInfo,
+    LspTextEdit, OutputChunk, OutputStreamKind, PchStatusInfo, RunRequest, SidecarData,
     SnippetBundle, SubmissionCopyResult,
 };
 use crate::state::AppState;
@@ -45,6 +46,12 @@ pub async fn save_settings(
             .map_err(|_| AppError::Storage("Settings lock poisoned".into()))?;
         *guard = settings.clone();
     }
+
+    let lsp_clone = state.lsp.clone();
+    let settings_for_lsp = settings.clone();
+    tokio::spawn(async move {
+        lsp_clone.on_settings_changed(settings_for_lsp).await;
+    });
 
     let mut companion = state.companion.lock().await;
     if prev_port != settings.companion_port || !companion.status().running {
@@ -271,4 +278,118 @@ pub fn import_snippet_file(
 ) -> AppResult<SnippetBundle> {
     let path = PathBuf::from(source_path);
     state.storage.import_snippet_file(&path, &target_key)
+}
+
+fn read_settings(state: &State<'_, AppState>) -> AppResult<AppSettings> {
+    state
+        .settings
+        .read()
+        .map(|g| g.clone())
+        .map_err(|_| AppError::Storage("Settings lock poisoned".into()))
+}
+
+#[tauri::command]
+pub fn lsp_get_status(state: State<'_, AppState>) -> AppResult<LspStatusInfo> {
+    let settings = read_settings(&state)?;
+    Ok(state.lsp.get_status(&settings))
+}
+
+#[tauri::command]
+pub async fn lsp_sync_document(
+    state: State<'_, AppState>,
+    tab_id: String,
+    code: String,
+) -> AppResult<()> {
+    let settings = read_settings(&state)?;
+    state.lsp.sync_document(tab_id, code, settings).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn lsp_close_document(state: State<'_, AppState>, tab_id: String) -> AppResult<()> {
+    state.lsp.close_document(&tab_id).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn lsp_complete(
+    state: State<'_, AppState>,
+    tab_id: String,
+    code: String,
+    line: u32,
+    character: u32,
+    trigger_character: Option<String>,
+) -> AppResult<Vec<LspCompletionItem>> {
+    let settings = read_settings(&state)?;
+    state
+        .lsp
+        .complete(
+            &tab_id,
+            &code,
+            line,
+            character,
+            trigger_character.as_deref(),
+            &settings,
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn lsp_hover(
+    state: State<'_, AppState>,
+    tab_id: String,
+    line: u32,
+    character: u32,
+) -> AppResult<Option<LspHoverResult>> {
+    let settings = read_settings(&state)?;
+    state.lsp.hover(&tab_id, line, character, &settings).await
+}
+
+#[tauri::command]
+pub async fn lsp_signature_help(
+    state: State<'_, AppState>,
+    tab_id: String,
+    code: String,
+    line: u32,
+    character: u32,
+    trigger_character: Option<String>,
+) -> AppResult<Option<LspSignatureHelpResult>> {
+    let settings = read_settings(&state)?;
+    state
+        .lsp
+        .signature_help(
+            &tab_id,
+            &code,
+            line,
+            character,
+            trigger_character.as_deref(),
+            &settings,
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn lsp_format_document(
+    state: State<'_, AppState>,
+    tab_id: String,
+    code: String,
+    file_path: Option<String>,
+) -> AppResult<Vec<LspTextEdit>> {
+    let settings = read_settings(&state)?;
+    state
+        .lsp
+        .format_document(&tab_id, &code, file_path.as_deref(), &settings)
+        .await
+}
+
+#[tauri::command]
+pub async fn lsp_install_clangd(state: State<'_, AppState>) -> AppResult<LspStatusInfo> {
+    let settings = read_settings(&state)?;
+    state.lsp.install_managed_clangd(settings).await
+}
+
+#[tauri::command]
+pub async fn lsp_uninstall_clangd(state: State<'_, AppState>) -> AppResult<LspStatusInfo> {
+    let settings = read_settings(&state)?;
+    state.lsp.uninstall_managed_clangd(settings).await
 }

@@ -4,6 +4,7 @@ pub mod commands;
 pub mod companion;
 pub mod compiler;
 pub mod error;
+pub mod lsp;
 pub mod models;
 pub mod runner;
 pub mod state;
@@ -12,13 +13,29 @@ pub mod toolchain;
 
 use crate::companion::CompanionServer;
 use crate::compiler::CompilerService;
+use crate::lsp::{LspEventSink, LspService};
+use crate::models::{LspDiagnosticsEvent, LspStatusInfo};
 use crate::runner::output_store::OutputStore;
 use crate::runner::RunManager;
 use crate::state::AppState;
 use crate::storage::StorageService;
 use std::sync::{Arc, RwLock};
-use tauri::{Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex as AsyncMutex;
+
+struct TauriLspSink {
+    app: AppHandle,
+}
+
+impl LspEventSink for TauriLspSink {
+    fn emit_status(&self, status: LspStatusInfo) {
+        let _ = self.app.emit("lsp:status", status);
+    }
+
+    fn emit_diagnostics(&self, event: LspDiagnosticsEvent) {
+        let _ = self.app.emit("lsp:diagnostics", event);
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -35,17 +52,22 @@ pub fn run() {
                 .app_cache_dir()
                 .unwrap_or_else(|_| CompilerService::default_cache_root());
 
-            let storage = StorageService::new(data_dir)?;
+            let storage = StorageService::new(data_dir.clone())?;
             let settings = storage.load_settings()?;
             let initial_port = settings.companion_port;
-            let compiler = CompilerService::new(cache_dir)?;
+            let compiler = CompilerService::new(cache_dir.clone())?;
             let runner = RunManager::new(compiler.clone(), OutputStore::new());
+            let lsp = LspService::new(data_dir, cache_dir, compiler.clone());
+            lsp.set_event_sink(Arc::new(TauriLspSink {
+                app: app.handle().clone(),
+            }));
 
             let state = AppState {
                 settings: RwLock::new(settings),
                 storage,
                 compiler,
                 runner,
+                lsp,
                 companion: AsyncMutex::new(CompanionServer::new(initial_port)),
             };
 
@@ -90,6 +112,15 @@ pub fn run() {
             commands::load_snippets,
             commands::save_snippet_file,
             commands::import_snippet_file,
+            commands::lsp_get_status,
+            commands::lsp_sync_document,
+            commands::lsp_close_document,
+            commands::lsp_complete,
+            commands::lsp_hover,
+            commands::lsp_signature_help,
+            commands::lsp_format_document,
+            commands::lsp_install_clangd,
+            commands::lsp_uninstall_clangd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running CP Editor");

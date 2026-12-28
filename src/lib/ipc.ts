@@ -10,6 +10,12 @@ import type {
   HotExitSession,
   Language,
   LoadedSourceFile,
+  LspCompletionItem,
+  LspDiagnosticsEvent,
+  LspHoverResult,
+  LspSignatureHelpResult,
+  LspStatusInfo,
+  LspTextEdit,
   OutputChunk,
   OutputStreamKind,
   PchStatusInfo,
@@ -73,9 +79,13 @@ export const FALLBACK_SETTINGS: AppSettings = {
   oleLimitKb: 16384,
   maxConcurrency: 2,
   fontSize: 13,
+  fontFamily: "Cascadia Mono",
   vimMode: false,
   binaryCacheEnabled: true,
   cppPchEnabled: true,
+  cppLspEnabled: true,
+  clangdPath: null,
+  formatOnSave: false,
   stripLocalOnCopy: true,
   javaForceMainOnCopy: true,
   profiles: {
@@ -248,6 +258,90 @@ export const ipc = {
     return invoke<SnippetBundle>("import_snippet_file", { sourcePath, targetKey });
   },
 
+  async lspGetStatus(): Promise<LspStatusInfo> {
+    if (!isTauriRuntime()) {
+      return {
+        state: "disabled",
+        source: null,
+        binaryPath: null,
+        managedInstalled: false,
+        progressPercent: null,
+        detail: "Browser preview mode",
+      };
+    }
+    return invoke<LspStatusInfo>("lsp_get_status");
+  },
+
+  async lspSyncDocument(tabId: string, code: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke("lsp_sync_document", { tabId, code });
+  },
+
+  async lspCloseDocument(tabId: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke("lsp_close_document", { tabId });
+  },
+
+  async lspComplete(
+    tabId: string,
+    code: string,
+    line: number,
+    character: number,
+    triggerCharacter: string | null,
+  ): Promise<LspCompletionItem[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<LspCompletionItem[]>("lsp_complete", {
+      tabId,
+      code,
+      line,
+      character,
+      triggerCharacter,
+    });
+  },
+
+  async lspHover(
+    tabId: string,
+    line: number,
+    character: number,
+  ): Promise<LspHoverResult | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<LspHoverResult | null>("lsp_hover", { tabId, line, character });
+  },
+
+  async lspSignatureHelp(
+    tabId: string,
+    code: string,
+    line: number,
+    character: number,
+    triggerCharacter: string | null,
+  ): Promise<LspSignatureHelpResult | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<LspSignatureHelpResult | null>("lsp_signature_help", {
+      tabId,
+      code,
+      line,
+      character,
+      triggerCharacter,
+    });
+  },
+
+  async lspFormatDocument(
+    tabId: string,
+    code: string,
+    filePath: string | null,
+  ): Promise<LspTextEdit[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<LspTextEdit[]>("lsp_format_document", { tabId, code, filePath });
+  },
+
+  async lspInstallClangd(): Promise<LspStatusInfo> {
+    return invoke<LspStatusInfo>("lsp_install_clangd");
+  },
+
+  async lspUninstallClangd(): Promise<LspStatusInfo> {
+    return invoke<LspStatusInfo>("lsp_uninstall_clangd");
+  },
+
   async pickSavePath(defaultName: string, language: Language): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     const ext = language === "cpp" ? "cpp" : language === "python" ? "py" : "java";
@@ -304,6 +398,8 @@ export const ipc = {
     onRunCompleted: (e: RunCompletedEvent) => void;
     onCompanionProblem: (e: CompanionProblemPayload) => void;
     onCompanionStatus: (e: CompanionStatus) => void;
+    onLspStatus: (e: LspStatusInfo) => void;
+    onLspDiagnostics: (e: LspDiagnosticsEvent) => void;
   }): Promise<() => void> {
     if (!isTauriRuntime()) return () => {};
     const unlisteners: UnlistenFn[] = await Promise.all([
@@ -316,6 +412,10 @@ export const ipc = {
       ),
       listen<CompanionStatus>("companion:status", (e) =>
         handlers.onCompanionStatus(e.payload),
+      ),
+      listen<LspStatusInfo>("lsp:status", (e) => handlers.onLspStatus(e.payload)),
+      listen<LspDiagnosticsEvent>("lsp:diagnostics", (e) =>
+        handlers.onLspDiagnostics(e.payload),
       ),
     ]);
     return () => {

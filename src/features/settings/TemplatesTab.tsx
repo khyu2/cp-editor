@@ -19,14 +19,14 @@ export function TemplatesTab({ templates, onChange }: TemplatesTabProps) {
 
   return (
     <div className="space-y-3 py-3.5 text-xs">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1">
           {LANGS.map((l) => (
             <button
               key={l.key}
               type="button"
               onClick={() => setActiveLang(l.key)}
-              className={`h-7 rounded-md border px-2.5 text-xs font-medium transition-colors ${
+              className={`inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md border px-2.5 text-xs font-medium leading-none transition-colors ${
                 activeLang === l.key
                   ? "border-border-strong bg-muted text-fg"
                   : "border-border bg-transparent text-fg-muted hover:text-fg"
@@ -40,9 +40,9 @@ export function TemplatesTab({ templates, onChange }: TemplatesTabProps) {
         <button
           type="button"
           onClick={() => onChange(activeLang, DEFAULT_TEMPLATES[activeLang])}
-          className="flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-xs text-fg-muted hover:bg-muted hover:text-fg"
+          className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2.5 text-xs leading-none text-fg-muted hover:bg-muted hover:text-fg"
         >
-          <RotateCcw className="size-3" />
+          <RotateCcw className="size-3 shrink-0" />
           <span>Reset Default</span>
         </button>
       </div>

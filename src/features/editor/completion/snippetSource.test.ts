@@ -72,4 +72,10 @@ describe("createCpCompletionSource", () => {
     expect(res).not.toBeNull();
     expect(res!.options.map((o) => o.label)).toContain("BufferedReader");
   });
+
+  it("does not auto-trigger on a single identifier character unless explicit", () => {
+    const doc = "int main() {\n    n";
+    expect(runCompletion(doc, doc.length, "cpp", [], false)).toBeNull();
+    expect(runCompletion(doc, doc.length, "cpp", [], true)).not.toBeNull();
+  });
 });

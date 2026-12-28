@@ -107,26 +107,26 @@ export function DiffViewer({ lines, mode }: DiffViewerProps) {
           className="grid grid-cols-2 border-b border-border/40 last:border-b-0"
         >
           <div
-            className={`grid grid-cols-[32px_1fr] border-r border-border ${
+            className={`grid min-w-0 grid-cols-[32px_1fr] border-r border-border ${
               row.leftType === "delete" ? "bg-wa/10 text-wa" : "text-fg-muted"
             }`}
           >
             <span className="select-none px-1.5 py-0.5 text-right text-[11px] tabular-nums text-fg-faint">
               {row.leftNum ?? ""}
             </span>
-            <pre className="m-0 whitespace-pre-wrap break-all px-1.5 py-0.5">
+            <pre className="m-0 min-w-0 whitespace-pre-wrap break-all px-1.5 py-0.5">
               {row.leftText ?? ""}
             </pre>
           </div>
           <div
-            className={`grid grid-cols-[32px_1fr] ${
+            className={`grid min-w-0 grid-cols-[32px_1fr] ${
               row.rightType === "insert" ? "bg-ac/10 text-ac" : "text-fg-muted"
             }`}
           >
             <span className="select-none px-1.5 py-0.5 text-right text-[11px] tabular-nums text-fg-faint">
               {row.rightNum ?? ""}
             </span>
-            <pre className="m-0 whitespace-pre-wrap break-all px-1.5 py-0.5">
+            <pre className="m-0 min-w-0 whitespace-pre-wrap break-all px-1.5 py-0.5">
               {row.rightText ?? ""}
             </pre>
           </div>

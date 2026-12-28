@@ -1,5 +1,6 @@
 use crate::companion::CompanionServer;
 use crate::compiler::CompilerService;
+use crate::lsp::LspService;
 use crate::models::AppSettings;
 use crate::runner::RunManager;
 use crate::storage::StorageService;
@@ -11,5 +12,6 @@ pub struct AppState {
     pub storage: StorageService,
     pub compiler: CompilerService,
     pub runner: RunManager,
+    pub lsp: LspService,
     pub companion: AsyncMutex<CompanionServer>,
 }

@@ -50,7 +50,11 @@ function entryToCompletion(entry: CpCompletionEntry, boost: number): Completion 
   };
 }
 
-function userSnippetsToCompletions(snippets: CodeSnippet[], language: Language): Completion[] {
+export function userSnippetsToCompletions(
+  snippets: CodeSnippet[],
+  language: Language,
+  boost = 4,
+): Completion[] {
   const result: Completion[] = [];
   for (const snip of snippets) {
     if (!snip.scope.includes(language)) continue;
@@ -61,7 +65,7 @@ function userSnippetsToCompletions(snippets: CodeSnippet[], language: Language):
           label: prefix,
           type: "snippet",
           detail: snip.description ?? snip.name,
-          boost: 4,
+          boost,
         }),
       );
     }
@@ -123,15 +127,13 @@ export function createCpCompletionSource(
       };
     }
 
-    if (context.explicit) {
-      const bareSep = context.matchBefore(/(?:\.|->|::)$/);
-      if (bareSep) {
-        return {
-          from: context.pos,
-          options: memberOptions,
-          validFor: /^\w*$/,
-        };
-      }
+    const bareSep = context.matchBefore(/(?:\.|->|::)$/);
+    if (bareSep) {
+      return {
+        from: context.pos,
+        options: memberOptions,
+        validFor: /^\w*$/,
+      };
     }
 
     const word = context.matchBefore(/#?[A-Za-z_][\w.]*$/);
@@ -139,7 +141,8 @@ export function createCpCompletionSource(
 
     const from = word ? word.from : context.pos;
     const typed = word ? word.text : "";
-    if (!context.explicit && typed.length < 1) return null;
+    const minLen = typed.startsWith("#") ? 1 : 2;
+    if (!context.explicit && typed.length < minLen) return null;
 
     const docWords = collectDocumentIdentifiers(
       context.state.doc.toString(),

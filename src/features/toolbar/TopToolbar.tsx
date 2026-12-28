@@ -1,4 +1,5 @@
 import {
+  AlignLeft,
   Copy,
   FolderOpen,
   Moon,
@@ -8,7 +9,14 @@ import {
   Square,
   Sun,
 } from "lucide-react";
-import type { CompanionStatus, Language, TabSession, ThemeMode } from "@/types/ipc";
+import { formatShortcut } from "@/lib/platform";
+import type {
+  CompanionStatus,
+  Language,
+  LspStatusInfo,
+  TabSession,
+  ThemeMode,
+} from "@/types/ipc";
 
 interface TopToolbarProps {
   tab: TabSession;
@@ -16,6 +24,7 @@ interface TopToolbarProps {
   defaultTimeLimitMs: number;
   defaultMemoryLimitMb: number;
   companionStatus: CompanionStatus;
+  lspStatus: LspStatusInfo;
   theme: ThemeMode;
   vimMode: boolean;
   onLanguageChange: (language: Language) => void;
@@ -23,6 +32,7 @@ interface TopToolbarProps {
   onMemoryLimitChange: (mb: number) => void;
   onRunAll: () => void;
   onCancelRun: () => void;
+  onFormat: () => void;
   onCopySubmission: () => void;
   onToggleVim: () => void;
   onOpenFile: () => void;
@@ -37,6 +47,7 @@ export function TopToolbar({
   defaultTimeLimitMs,
   defaultMemoryLimitMb,
   companionStatus,
+  lspStatus,
   theme,
   vimMode,
   onLanguageChange,
@@ -44,6 +55,7 @@ export function TopToolbar({
   onMemoryLimitChange,
   onRunAll,
   onCancelRun,
+  onFormat,
   onCopySubmission,
   onToggleVim,
   onOpenFile,
@@ -53,23 +65,28 @@ export function TopToolbar({
 }: TopToolbarProps) {
   const timeLimitMs = tab.problem?.timeLimitMs ?? defaultTimeLimitMs;
   const memoryLimitMb = tab.problem?.memoryLimitMb ?? defaultMemoryLimitMb;
+  const saveKey = formatShortcut("⌘S", "Ctrl+S");
+  const copyKey = formatShortcut("⌘⇧C", "Ctrl+Shift+C");
+  const formatKey = formatShortcut("⌥⇧F", "Shift+Alt+F");
+  const settingsKey = formatShortcut("⌘,", "Ctrl+,");
+  const canFormat = tab.language === "cpp" && lspStatus.state === "ready";
 
   return (
-    <header className="flex h-11 shrink-0 items-center justify-between border-b border-border bg-bg px-3">
-      <div className="flex min-w-0 items-center gap-2">
+    <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-bg px-3">
+      <div className="flex min-w-0 items-center gap-1.5">
         <select
           aria-label="Language"
           value={tab.language}
           onChange={(e) => onLanguageChange(e.target.value as Language)}
-          className="h-7 rounded-md border border-border bg-subtle px-2 text-xs font-medium text-fg focus:border-border-strong focus:outline-none"
+          className="h-7 shrink-0 rounded-md border border-border bg-subtle px-2 py-0 text-xs font-medium leading-normal text-fg focus:border-border-strong focus:outline-none"
         >
           <option value="cpp">C++</option>
           <option value="python">Python</option>
           <option value="java">Java</option>
         </select>
 
-        <label className="flex h-7 items-center gap-1 rounded-md border border-border bg-subtle px-2 text-xs text-fg-muted">
-          <span>TL</span>
+        <label className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border bg-subtle px-2 text-xs leading-none text-fg-muted">
+          <span className="leading-none">TL</span>
           <input
             type="number"
             min={100}
@@ -80,13 +97,13 @@ export function TopToolbar({
               const v = Number(e.target.value);
               if (Number.isFinite(v)) onTimeLimitChange(v);
             }}
-            className="w-12 bg-transparent text-right font-mono text-xs tabular-nums text-fg focus:outline-none"
+            className="cp-num w-11 bg-transparent text-right font-mono text-xs leading-none tabular-nums text-fg focus:outline-none"
           />
-          <span className="font-mono text-[11px] text-fg-faint">ms</span>
+          <span className="font-mono text-[11px] leading-none text-fg-faint">ms</span>
         </label>
 
-        <label className="flex h-7 items-center gap-1 rounded-md border border-border bg-subtle px-2 text-xs text-fg-muted">
-          <span>ML</span>
+        <label className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border bg-subtle px-2 text-xs leading-none text-fg-muted">
+          <span className="leading-none">ML</span>
           <input
             type="number"
             min={16}
@@ -97,52 +114,69 @@ export function TopToolbar({
               const v = Number(e.target.value);
               if (Number.isFinite(v)) onMemoryLimitChange(v);
             }}
-            className="w-11 bg-transparent text-right font-mono text-xs tabular-nums text-fg focus:outline-none"
+            className="cp-num w-10 bg-transparent text-right font-mono text-xs leading-none tabular-nums text-fg focus:outline-none"
           />
-          <span className="font-mono text-[11px] text-fg-faint">MB</span>
+          <span className="font-mono text-[11px] leading-none text-fg-faint">MB</span>
         </label>
 
-        <div className="mx-0.5 h-4 w-px bg-border" />
+        <div className="mx-0.5 h-4 w-px shrink-0 bg-border" />
 
         <button
           type="button"
           onClick={onOpenFile}
-          className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-fg-muted transition-colors hover:bg-muted hover:text-fg"
+          className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs leading-none text-fg-muted transition-colors hover:bg-muted hover:text-fg"
           title="Open source file"
         >
-          <FolderOpen className="size-3.5" />
-          <span>Open</span>
+          <FolderOpen className="size-3.5 shrink-0" />
+          <span className="hidden lg:inline">Open</span>
         </button>
 
         <button
           type="button"
           onClick={() => onSaveFile(false)}
-          className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-fg-muted transition-colors hover:bg-muted hover:text-fg"
-          title="Save source file (⌘S)"
+          className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs leading-none text-fg-muted transition-colors hover:bg-muted hover:text-fg"
+          title={`Save source file (${saveKey})`}
         >
-          <Save className="size-3.5" />
-          <span>Save</span>
+          <Save className="size-3.5 shrink-0" />
+          <span className="hidden lg:inline">Save</span>
         </button>
 
         <button
           type="button"
           onClick={() => onSaveFile(true)}
-          className="flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs text-fg-muted transition-colors hover:bg-muted hover:text-fg"
+          className="inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md border border-border px-2 text-xs leading-none text-fg-muted transition-colors hover:bg-muted hover:text-fg"
           title="Save source + .cp.json testcases sidecar"
         >
           <span>+ .cp.json</span>
         </button>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5">
+        {tab.language === "cpp" && (
+          <button
+            type="button"
+            onClick={onFormat}
+            disabled={!canFormat}
+            className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2 text-xs leading-none text-fg-muted transition-colors hover:bg-muted hover:text-fg disabled:opacity-45"
+            title={
+              canFormat
+                ? `Format C++ code (${formatKey})`
+                : `Format requires clangd (${lspStatus.detail})`
+            }
+          >
+            <AlignLeft className="size-3.5 shrink-0" />
+            <span className="hidden xl:inline">Format</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onCopySubmission}
-          className="flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-fg-muted transition-colors hover:bg-muted hover:text-fg"
-          title="Copy cleaned code for submission (⌘⇧C)"
+          className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2.5 text-xs leading-none text-fg-muted transition-colors hover:bg-muted hover:text-fg"
+          title={`Copy cleaned code for submission (${copyKey})`}
         >
-          <Copy className="size-3.5" />
-          <span>Copy</span>
+          <Copy className="size-3.5 shrink-0" />
+          <span className="hidden lg:inline">Copy</span>
         </button>
 
         <button
@@ -150,7 +184,7 @@ export function TopToolbar({
           onClick={onToggleVim}
           aria-pressed={vimMode}
           title="Toggle Vim keybindings"
-          className={`flex h-7 items-center rounded-md border px-2 font-mono text-[11px] transition-colors ${
+          className={`inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md border px-2 font-mono text-[11px] leading-none transition-colors ${
             vimMode
               ? "border-border-strong bg-muted font-medium text-fg"
               : "border-border bg-transparent text-fg-faint hover:text-fg"
@@ -160,7 +194,7 @@ export function TopToolbar({
         </button>
 
         <div
-          className="flex h-7 items-center gap-1.5 rounded-md border border-border px-2 font-mono text-[11px] tabular-nums text-fg-muted"
+          className="hidden h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2 font-mono text-[11px] leading-none tabular-nums text-fg-muted md:inline-flex"
           title={
             companionStatus.running
               ? `Competitive Companion listening on 127.0.0.1:${companionStatus.port}`
@@ -168,7 +202,7 @@ export function TopToolbar({
           }
         >
           <span
-            className={`size-1.5 rounded-full ${
+            className={`size-1.5 shrink-0 rounded-full ${
               companionStatus.running ? "bg-ac" : "bg-wa"
             }`}
           />
@@ -180,41 +214,41 @@ export function TopToolbar({
           onClick={onToggleTheme}
           title="Toggle color theme"
           aria-label="Toggle color theme"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-muted hover:text-fg"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-muted hover:text-fg"
         >
           {theme === "light" ? (
-            <Moon className="size-3.5" />
+            <Moon className="size-3.5 shrink-0" />
           ) : (
-            <Sun className="size-3.5" />
+            <Sun className="size-3.5 shrink-0" />
           )}
         </button>
 
         <button
           type="button"
           onClick={onOpenSettings}
-          title="Settings (⌘,)"
+          title={`Settings (${settingsKey})`}
           aria-label="Settings"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-muted hover:text-fg"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-muted hover:text-fg"
         >
-          <Settings className="size-3.5" />
+          <Settings className="size-3.5 shrink-0" />
         </button>
 
         {running ? (
           <button
             type="button"
             onClick={onCancelRun}
-            className="flex h-7 items-center gap-1.5 rounded-md border border-wa/50 bg-wa/15 px-3 text-xs font-medium text-wa transition-colors hover:bg-wa/25"
+            className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-wa/50 bg-wa/15 px-3 text-xs font-medium leading-none text-wa transition-colors hover:bg-wa/25"
           >
-            <Square className="size-3 fill-current" />
+            <Square className="size-3 shrink-0 fill-current" />
             <span>Stop</span>
           </button>
         ) : (
           <button
             type="button"
             onClick={onRunAll}
-            className="flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 text-xs font-medium text-accent-fg transition-opacity hover:opacity-90"
+            className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 text-xs font-medium leading-none text-accent-fg transition-opacity hover:opacity-90"
           >
-            <Play className="size-3 fill-current" />
+            <Play className="size-3 shrink-0 fill-current" />
             <span>Run All</span>
           </button>
         )}

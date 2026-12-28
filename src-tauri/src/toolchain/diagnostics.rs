@@ -48,6 +48,8 @@ fn parse_cpp(stderr: &str) -> Vec<Diagnostic> {
             Some(Diagnostic {
                 line,
                 column,
+                end_line: None,
+                end_column: None,
                 severity,
                 message,
             })
@@ -68,6 +70,8 @@ fn parse_java(stderr: &str) -> Vec<Diagnostic> {
             Some(Diagnostic {
                 line,
                 column: None,
+                end_line: None,
+                end_column: None,
                 severity,
                 message,
             })
@@ -95,6 +99,8 @@ fn parse_python(stderr: &str) -> Vec<Diagnostic> {
         Some(line) => vec![Diagnostic {
             line,
             column: None,
+            end_line: None,
+            end_column: None,
             severity: DiagnosticSeverity::Error,
             message: error_msg,
         }],

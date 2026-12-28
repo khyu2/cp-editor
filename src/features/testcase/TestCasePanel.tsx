@@ -74,21 +74,21 @@ export function TestCasePanel({
   );
 
   return (
-    <aside className="flex h-full min-h-0 flex-col bg-bg">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-subtle px-3">
-        <div className="flex items-center gap-2 text-xs">
-          <span className="font-medium text-fg">Testcases</span>
-          <span className="font-mono text-[11px] tabular-nums text-fg-muted">
+    <aside className="@container flex h-full min-h-0 flex-col bg-bg">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-border bg-subtle px-3 py-1.5">
+        <div className="flex min-w-0 items-center gap-2 text-xs leading-none">
+          <span className="shrink-0 font-medium text-fg">Testcases</span>
+          <span className="shrink-0 font-mono text-[11px] leading-none tabular-nums text-fg-muted">
             {completed > 0 ? `${passed}/${total} AC` : `${total} cases`}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <select
             aria-label="Checker mode"
             value={checkerKey(tab.checker)}
             onChange={(e) => onCheckerChange(checkerFromKey(e.target.value))}
-            className="h-6 rounded border border-border bg-bg px-1.5 text-[11px] text-fg-muted focus:border-border-strong focus:outline-none"
+            className="h-6 max-w-[144px] rounded border border-border bg-bg px-1.5 py-0 text-[11px] leading-normal text-fg-muted focus:border-border-strong focus:outline-none"
           >
             <option value="token">Token (Ignore WS)</option>
             <option value="float-1e-6">Float (1e-6)</option>
@@ -106,17 +106,17 @@ export function TestCasePanel({
                 ? "Switch to Unified Diff"
                 : "Switch to Side-by-Side Diff"
             }
-            className="flex h-6 items-center gap-1 rounded border border-border bg-bg px-1.5 text-[11px] text-fg-muted hover:text-fg"
+            className="inline-flex h-6 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded border border-border bg-bg px-1.5 text-[11px] leading-none text-fg-muted transition-colors hover:text-fg"
           >
             {diffMode === "side-by-side" ? (
               <>
-                <Columns2 className="size-3" />
-                <span>Split</span>
+                <Columns2 className="size-3 shrink-0" />
+                <span className="hidden @[380px]:inline">Split</span>
               </>
             ) : (
               <>
-                <Rows2 className="size-3" />
-                <span>Unified</span>
+                <Rows2 className="size-3 shrink-0" />
+                <span className="hidden @[380px]:inline">Unified</span>
               </>
             )}
           </button>
@@ -124,9 +124,9 @@ export function TestCasePanel({
           <button
             type="button"
             onClick={onAddCase}
-            className="flex h-6 items-center gap-1 rounded border border-border bg-bg px-2 text-[11px] font-medium text-fg hover:bg-muted"
+            className="inline-flex h-6 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded border border-border bg-bg px-2 text-[11px] font-medium leading-none text-fg transition-colors hover:bg-muted"
           >
-            <Plus className="size-3" />
+            <Plus className="size-3 shrink-0" />
             <span>Add</span>
           </button>
         </div>
@@ -134,7 +134,7 @@ export function TestCasePanel({
 
       {compileFailed && runState.compileOutcome && (
         <div className="shrink-0 border-b border-wa/40 bg-wa/10 px-3 py-2">
-          <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-wa">
+          <div className="mb-1 flex items-center gap-1.5 text-xs font-medium leading-none text-wa">
             <AlertCircle className="size-3.5 shrink-0" />
             <span>Compilation Error</span>
           </div>
@@ -145,7 +145,7 @@ export function TestCasePanel({
                   key={idx}
                   type="button"
                   onClick={() => onJumpToLine(d.line)}
-                  className="rounded border border-wa/40 bg-bg/70 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-wa hover:bg-bg"
+                  className="inline-flex items-center rounded border border-wa/40 bg-bg/70 px-1.5 py-1 font-mono text-[11px] leading-none tabular-nums text-wa hover:bg-bg"
                 >
                   L{d.line}
                   {d.column ? `:${d.column}` : ""} · {d.message.slice(0, 48)}
